@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sip &amp; Chaos — Admin Dashboard</title>
+  <link rel="stylesheet" href="/admin.css" />
+</head>
+<body>
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- LOGIN VIEW -->
+  <main id="login-view" class="login-shell">
+    <div class="login-card">
+      <div class="login-logo">🍻</div>
+      <h1>Host Admin Login</h1>
+      <p class="login-sub">Sign in to manage players, timers, and chaos events.</p>
+
+      <form id="login-form" class="stack-md">
+        <div class="field">
+          <label for="login-username">Username</label>
+          <input id="login-username" type="text" autocomplete="username" placeholder="admin" required />
+        </div>
+        <div class="field">
+          <label for="login-password">Password</label>
+          <input id="login-password" type="password" autocomplete="current-password" placeholder="•••••" required />
+        </div>
+        <div id="login-error" class="error-box hidden"></div>
+        <button type="submit" class="btn btn-primary btn-lg">Sign In</button>
+      </form>
+
+      <div class="login-footer">
+        <span class="hint">Default login: <code>admin</code> / <code>admin</code></span>
+        <a href="/" class="text-link">← Back to TV Display</a>
+      </div>
+    </div>
+  </main>
+
+  <!-- ADMIN DASHBOARD VIEW -->
+  <div id="dashboard-view" class="dash-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand">🍻 SIP &amp; CHAOS <span class="badge-admin">ADMIN</span></span>
+        <span id="dash-status-pill" class="pill pill-idle">LOBBY</span>
+      </div>
+      <div class="topbar-right">
+        <a href="/" target="_blank" class="btn btn-ghost">📺 Open TV Display</a>
+        <button id="btn-logout" class="btn btn-ghost">Log Out</button>
+      </div>
+    </header>
+
+    <!-- Live Control Banner -->
+    <section class="control-banner">
+      <div class="live-summary">
+        <div class="live-label">CURRENTLY ON SCREEN</div>
+        <div id="live-current-text" class="live-headline">Waiting in Lobby</div>
+        <div class="live-meta">
+          <span>Active Players: <strong id="meta-active-players">0</strong></span>
+          <span>•</span>
+          <span>Round: <strong id="meta-round">0</strong></span>
+          <span>•</span>
+          <span>Next in: <strong id="meta-countdown">--:--</strong></span>
+        </div>
+        <div id="admin-curse-row" class="admin-curse-row hidden">
+          <span>🪞 Active Curse: <strong id="admin-curse-text"></strong></span>
+          <button id="btn-clear-curse" class="btn btn-xs btn-ghost">Clear</button>
+        </div>
+      </div>
+
+      <div class="live-controls">
+        <button id="btn-start" class="btn btn-success btn-lg">▶ Start Game</button>
+        <button id="btn-pause" class="btn btn-warning btn-lg hidden">⏸ Pause</button>
+        <button id="btn-resume" class="btn btn-success btn-lg hidden">▶ Resume</button>
+        <button id="btn-trigger-now" class="btn btn-primary" title="Trigger a random player or event immediately">⚡ Trigger Now</button>
+        <button id="btn-trigger-event" class="btn btn-accent" title="Force a random event immediately">🎲 Random Event</button>
+        <button id="btn-stop" class="btn btn-danger-outline hidden">⏹ Stop</button>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="tab-players">👥 Players (<span id="tab-player-count">0</span>)</button>
+      <button class="tab" data-tab="tab-settings">⏱ Timer &amp; Settings</button>
+      <button class="tab" data-tab="tab-events">⚡ Events Deck (<span id="tab-event-count">0</span>)</button>
+      <button class="tab" data-tab="tab-history">📜 History &amp; Security</button>
+    </nav>
+
+    <!-- TAB 1: PLAYERS -->
+    <section id="tab-players" class="tab-panel active">
+      <div class="grid-two">
+        <div class="panel">
+          <h2>Add Players</h2>
+          <p class="muted-sm">Add one person or paste a list separated by commas or new lines.</p>
+          <form id="add-player-form" class="stack-sm">
+            <textarea id="player-input" rows="3" placeholder="e.g. Alex, Jordan, Sam, Maya"></textarea>
+            <div class="row-between">
+              <button type="submit" class="btn btn-primary">+ Add to Party</button>
+              <button type="button" id="btn-reset-stats" class="btn btn-ghost">🔄 Reset Drink Counts</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="panel">
+          <div class="row-between mb-sm">
+            <h2>Party Roster</h2>
+            <span class="muted-sm">Toggle off to bench someone temporarily</span>
+          </div>
+          <div id="players-list" class="players-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SETTINGS -->
+    <section id="tab-settings" class="tab-panel">
+      <form id="settings-form" class="grid-two">
+        <div class="panel stack-md">
+          <h2>Interval Timing</h2>
+
+          <div class="field">
+            <label for="set-party-title">Party Screen Title</label>
+            <input id="set-party-title" type="text" maxlength="48" placeholder="SIP & CHAOS" />
+          </div>
+
+          <div class="field">
+            <label>Interval Mode</label>
+            <div class="segmented">
+              <label class="seg-option">
+                <input type="radio" name="interval_mode" value="fixed" checked />
+                <span>Fixed Interval</span>
+              </label>
+              <label class="seg-option">
+                <input type="radio" name="interval_mode" value="random" />
+                <span>Random Range (Suspense)</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Fixed interval inputs -->
+          <div id="fixed-interval-group" class="field">
+            <label>Trigger Every</label>
+            <div class="time-inputs">
+              <div class="input-unit">
+                <input id="set-fixed-min" type="number" min="0" max="60" value="3" />
+                <span>min</span>
+              </div>
+              <div class="input-unit">
+                <input id="set-fixed-sec" type="number" min="0" max="59" value="0" />
+                <span>sec</span>
+              </div>
+            </div>
+            <div class="preset-row">
+              <button type="button" class="chip-btn" data-preset-sec="15">15s (Test)</button>
+              <button type="button" class="chip-btn" data-preset-sec="60">1 min</button>
+              <button type="button" class="chip-btn" data-preset-sec="120">2 min</button>
+              <button type="button" class="chip-btn" data-preset-sec="180">3 min</button>
+              <button type="button" class="chip-btn" data-preset-sec="300">5 min</button>
+            </div>
+          </div>
+
+          <!-- Random interval inputs -->
+          <div id="random-interval-group" class="stack-sm hidden">
+            <div class="field">
+              <label>Minimum Wait</label>
+              <div class="time-inputs">
+                <div class="input-unit">
+                  <input id="set-min-min" type="number" min="0" max="60" value="2" />
+                  <span>min</span>
+                </div>
+                <div class="input-unit">
+                  <input id="set-min-sec" type="number" min="0" max="59" value="0" />
+                  <span>sec</span>
+                </div>
+              </div>
+            </div>
+            <div class="field">
+              <label>Maximum Wait</label>
+              <div class="time-inputs">
+                <div class="input-unit">
+                  <input id="set-max-min" type="number" min="0" max="60" value="5" />
+                  <span>min</span>
+                </div>
+                <div class="input-unit">
+                  <input id="set-max-sec" type="number" min="0" max="59" value="0" />
+                  <span>sec</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel stack-md">
+          <h2>Chaos &amp; Display Options</h2>
+
+          <div class="field">
+            <div class="row-between">
+              <label for="set-event-chance">Random Event Chance</label>
+              <strong id="event-chance-val" class="accent-text">40%</strong>
+            </div>
+            <input id="set-event-chance" type="range" min="0" max="100" step="5" value="40" />
+            <p class="muted-sm">0% = Only solo player names • 100% = Every round is a wild event</p>
+          </div>
+
+          <label class="toggle-row">
+            <div>
+              <strong>Avoid Back-to-Back Repeats</strong>
+              <div class="muted-sm">Don't pick the same person twice in a row</div>
+            </div>
+            <input id="set-avoid-repeat" type="checkbox" checked />
+          </label>
+
+          <label class="toggle-row">
+            <div>
+              <strong>Show Countdown Timer on TV</strong>
+              <div class="muted-sm">Turn off for "Surprise Mode" so nobody knows when it hits!</div>
+            </div>
+            <input id="set-show-countdown" type="checkbox" checked />
+          </label>
+
+          <label class="toggle-row">
+            <div>
+              <strong>Show Drink Leaderboard on TV</strong>
+              <div class="muted-sm">Display top drinkers at the bottom of the screen</div>
+            </div>
+            <input id="set-show-leaderboard" type="checkbox" />
+          </label>
+
+          <label class="toggle-row">
+            <div>
+              <strong>Sound Effects Allowed on TV</strong>
+              <div class="muted-sm">Chimes, event fanfare, and 5-second countdown ticks</div>
+            </div>
+            <input id="set-sound-enabled" type="checkbox" checked />
+          </label>
+
+          <button type="submit" class="btn btn-primary btn-lg">💾 Save Settings</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- TAB 3: EVENTS DECK -->
+    <section id="tab-events" class="tab-panel">
+      <div class="grid-events">
+        <div class="panel">
+          <h2>Create Custom Event</h2>
+          <p class="muted-sm mb-sm">
+            Use <code>{player}</code>, <code>{player2}</code>, or <code>{color}</code> in your prompt to insert random players/colors automatically!
+          </p>
+          <form id="add-event-form" class="stack-sm">
+            <div class="row-gap">
+              <div class="field" style="width: 82px;">
+                <label for="evt-icon">Icon</label>
+                <input id="evt-icon" type="text" value="🔥" maxlength="4" />
+              </div>
+              <div class="field" style="flex: 1;">
+                <label for="evt-title">Event Title</label>
+                <input id="evt-title" type="text" placeholder="e.g. HIGH FIVE TAG!" required />
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="evt-category">Category</label>
+              <select id="evt-category">
+                <option value="action">Action Challenge (Red/Orange)</option>
+                <option value="social">Group / Social (Gold)</option>
+                <option value="duel">Duel / Head-to-Head (Magenta)</option>
+                <option value="curse">Ongoing Curse (Emerald)</option>
+                <option value="chaos">Pure Chaos (Pink/Amber)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="evt-desc">Rule / Prompt</label>
+              <textarea id="evt-desc" rows="3" placeholder="{player} — everyone you high-five in the next 5 seconds drinks!" required></textarea>
+              <div class="preset-row">
+                <button type="button" class="chip-btn insert-token" data-token="{player}">+ {player}</button>
+                <button type="button" class="chip-btn insert-token" data-token="{player2}">+ {player2}</button>
+                <button type="button" class="chip-btn insert-token" data-token="{color}">+ {color}</button>
+              </div>
+            </div>
+
+            <div class="row-gap">
+              <div class="field" style="flex: 1;">
+                <label for="evt-prep">Get Ready (sec)</label>
+                <input id="evt-prep" type="number" min="0" max="15" value="0" />
+              </div>
+              <div class="field" style="flex: 1;">
+                <label for="evt-action">Action Timer (sec)</label>
+                <input id="evt-action" type="number" min="0" max="60" value="0" />
+              </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary">+ Add Custom Event</button>
+          </form>
+        </div>
+
+        <div class="panel">
+          <div class="row-between mb-sm">
+            <h2>Active Event Deck</h2>
+            <span class="muted-sm">Click ⚡ to force-trigger any event live!</span>
+          </div>
+          <div id="events-list" class="events-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: HISTORY & SECURITY -->
+    <section id="tab-history" class="tab-panel">
+      <div class="grid-two">
+        <div class="panel">
+          <h2>Recent Rounds</h2>
+          <div id="history-list" class="history-list"></div>
+        </div>
+
+        <div class="panel stack-md">
+          <h2>Admin Credentials</h2>
+          <p class="muted-sm">Change the default <code>admin</code> / <code>admin</code> login if you want to lock friends out of the host panel!</p>
+          <form id="creds-form" class="stack-sm">
+            <div class="field">
+              <label for="cred-current">Current Password</label>
+              <input id="cred-current" type="password" required />
+            </div>
+            <div class="field">
+              <label for="cred-new-user">New Username (optional)</label>
+              <input id="cred-new-user" type="text" placeholder="Keep current" />
+            </div>
+            <div class="field">
+              <label for="cred-new-pass">New Password (min 4 chars)</label>
+              <input id="cred-new-pass" type="password" placeholder="Leave blank to keep" />
+            </div>
+            <button type="submit" class="btn btn-primary">🔐 Update Login</button>
+          </form>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="/admin.js"></script>
+</body>
+</html>

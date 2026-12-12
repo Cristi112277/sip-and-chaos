@@ -1,0 +1,481 @@
+(() => {
+  // ------------------------------------------------------------------
+  // Web Audio Synthesizer (zero external audio files needed)
+  // ------------------------------------------------------------------
+  let audioCtx = null;
+  let userSoundEnabled = false;
+
+  function ensureAudio() {
+    if (!audioCtx) {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (AudioContextClass) {
+        audioCtx = new AudioContextClass();
+      }
+    }
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume();
+    }
+  }
+
+  function canPlaySound() {
+    return userSoundEnabled && latestState?.settings?.sound_enabled !== false;
+  }
+
+  function playTone(freq, duration, type = 'triangle', gainVal = 0.22, delay = 0) {
+    if (!canPlaySound()) return;
+    ensureAudio();
+    if (!audioCtx) return;
+
+    const now = audioCtx.currentTime + delay;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.03);
+  }
+
+  function playSoloChime() {
+    playTone(523.25, 0.22, 'triangle', 0.22, 0);
+    playTone(659.25, 0.24, 'triangle', 0.22, 0.11);
+    playTone(783.99, 0.45, 'triangle', 0.26, 0.22);
+  }
+
+  function playEventFanfare() {
+    playTone(392.0, 0.18, 'sawtooth', 0.16, 0);
+    playTone(523.25, 0.18, 'sawtooth', 0.18, 0.12);
+    playTone(659.25, 0.18, 'sawtooth', 0.2, 0.24);
+    playTone(783.99, 0.55, 'sawtooth', 0.22, 0.36);
+  }
+
+  function playTick(high = false) {
+    playTone(high ? 980 : 640, 0.09, 'square', 0.14, 0);
+  }
+
+  function playBuzzer() {
+    playTone(220, 0.55, 'sawtooth', 0.24, 0);
+    playTone(164.8, 0.6, 'sawtooth', 0.24, 0.06);
+  }
+
+  // ------------------------------------------------------------------
+  // Lightweight Confetti Engine
+  // ------------------------------------------------------------------
+  const canvas = document.getElementById('confetti-canvas');
+  const ctx = canvas.getContext('2d');
+  let particles = [];
+
+  function resizeCanvas() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+  }
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  function burstConfetti(isEvent) {
+    const colors = isEvent
+      ? ['#ff4d4d', '#fbbf24', '#f472b6', '#38bdf8', '#34d399', '#ffffff']
+      : ['#22d3ee', '#3b82f6', '#818cf8', '#f8fafc'];
+    const count = isEvent ? 110 : 55;
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 4 + Math.random() * 11;
+      particles.push({
+        x: canvas.width / 2,
+        y: canvas.height * 0.42,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 4,
+        size: 5 + Math.random() * 7,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 0.25,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        alpha: 1,
+      });
+    }
+  }
+
+  function animateConfetti() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += 0.22;
+      p.vx *= 0.985;
+      p.rot += p.vrot;
+      p.alpha -= 0.011;
+      if (p.alpha <= 0 || p.y > canvas.height + 30) {
+        particles.splice(i, 1);
+        continue;
+      }
+      ctx.save();
+      ctx.globalAlpha = p.alpha;
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.6);
+      ctx.restore();
+    }
+    requestAnimationFrame(animateConfetti);
+  }
+  animateConfetti();
+
+  // ------------------------------------------------------------------
+  // DOM Elements
+  // ------------------------------------------------------------------
+  const liveDot = document.getElementById('live-dot');
+  const partyTitleEl = document.getElementById('party-title');
+  const statusPill = document.getElementById('status-pill');
+  const btnSound = document.getElementById('btn-sound');
+  const soundIcon = document.getElementById('sound-icon');
+  const soundLabel = document.getElementById('sound-label');
+  const btnFullscreen = document.getElementById('btn-fullscreen');
+
+  const curseBanner = document.getElementById('curse-banner');
+  const curseIcon = document.getElementById('curse-icon');
+  const curseText = document.getElementById('curse-text');
+
+  const viewLobby = document.getElementById('view-lobby');
+  const viewWaiting = document.getElementById('view-waiting');
+  const viewRound = document.getElementById('view-round');
+
+  const lobbyPlayerCount = document.getElementById('lobby-player-count');
+  const lobbyRoster = document.getElementById('lobby-roster');
+
+  const roundTag = document.getElementById('round-tag');
+  const categoryTag = document.getElementById('category-tag');
+  const roundIcon = document.getElementById('round-icon');
+  const roundSubtitle = document.getElementById('round-subtitle');
+  const roundHeadline = document.getElementById('round-headline');
+  const roundMessage = document.getElementById('round-message');
+
+  const actionTimerBox = document.getElementById('action-timer-box');
+  const actionPhaseLabel = document.getElementById('action-phase-label');
+  const actionCountdownNum = document.getElementById('action-countdown-num');
+  const actionBarFill = document.getElementById('action-bar-fill');
+
+  const leaderboardStrip = document.getElementById('leaderboard-strip');
+  const countdownWrap = document.getElementById('countdown-wrap');
+  const countdownLabel = document.getElementById('countdown-label');
+  const countdownTime = document.getElementById('countdown-time');
+  const progressFill = document.getElementById('progress-fill');
+  const surpriseWrap = document.getElementById('surprise-wrap');
+
+  // ------------------------------------------------------------------
+  // Controls
+  // ------------------------------------------------------------------
+  function updateSoundButton() {
+    if (userSoundEnabled) {
+      btnSound.classList.add('sound-on');
+      soundIcon.textContent = '🔊';
+      soundLabel.textContent = 'Sound On';
+    } else {
+      btnSound.classList.remove('sound-on');
+      soundIcon.textContent = '🔇';
+      soundLabel.textContent = 'Enable Sound';
+    }
+  }
+
+  btnSound.addEventListener('click', () => {
+    userSoundEnabled = !userSoundEnabled;
+    if (userSoundEnabled) {
+      ensureAudio();
+      playTone(660, 0.14, 'triangle', 0.18);
+    }
+    updateSoundButton();
+  });
+
+  btnFullscreen.addEventListener('click', () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // State & Sync
+  // ------------------------------------------------------------------
+  let latestState = null;
+  let serverOffsetSec = 0; // server_time - client_time
+  let lastRoundId = null;
+  let totalIntervalSec = 180;
+  let lastBeepSecond = null;
+  let playedBuzzerForRound = null;
+
+  function serverNow() {
+    return Date.now() / 1000 + serverOffsetSec;
+  }
+
+  function formatMMSS(sec) {
+    const s = Math.max(0, Math.ceil(sec));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  }
+
+  const CATEGORY_LABELS = {
+    solo: 'SOLO DRINK',
+    action: 'ACTION CHALLENGE',
+    social: 'GROUP EVENT',
+    duel: 'HEAD-TO-HEAD',
+    curse: 'ACTIVE CURSE',
+    chaos: 'CHAOS EVENT',
+  };
+
+  function setTheme(category) {
+    document.body.className = `theme-${category || 'idle'}`;
+  }
+
+  function renderState(state) {
+    latestState = state;
+    if (typeof state.server_time === 'number') {
+      serverOffsetSec = state.server_time - Date.now() / 1000;
+    }
+
+    const title = state.settings?.party_title || 'SIP & CHAOS';
+    partyTitleEl.textContent = title;
+    document.title = `${title} — Party Display`;
+
+    // Status Pill
+    statusPill.className = 'status-pill';
+    if (state.status === 'running') {
+      statusPill.textContent = 'LIVE';
+      statusPill.classList.add('running');
+    } else if (state.status === 'paused') {
+      statusPill.textContent = 'PAUSED';
+      statusPill.classList.add('paused');
+    } else {
+      statusPill.textContent = 'LOBBY';
+    }
+
+    // Active Curse Banner
+    if (state.active_curse && state.status !== 'idle') {
+      curseBanner.classList.remove('hidden');
+      curseIcon.textContent = state.active_curse.icon || '🪞';
+      curseText.textContent = state.active_curse.message || '';
+    } else {
+      curseBanner.classList.add('hidden');
+    }
+
+    // Estimate interval length for progress bar
+    if (state.next_trigger_at && state.current_round?.triggered_at) {
+      const span = state.next_trigger_at - state.current_round.triggered_at;
+      if (span > 1) totalIntervalSec = span;
+    } else if (state.settings?.interval_seconds) {
+      totalIntervalSec = state.settings.interval_seconds;
+    }
+
+    // Switch main view
+    const activePlayers = (state.players || []).filter((p) => p.active);
+    if (state.status === 'idle') {
+      setTheme('idle');
+      viewLobby.classList.remove('hidden');
+      viewWaiting.classList.add('hidden');
+      viewRound.classList.add('hidden');
+
+      lobbyPlayerCount.textContent = String(activePlayers.length);
+      lobbyRoster.innerHTML = '';
+      if (activePlayers.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'player-chip empty';
+        empty.textContent = 'No players added yet — open Admin to add your crew!';
+        lobbyRoster.appendChild(empty);
+      } else {
+        activePlayers.forEach((p) => {
+          const chip = document.createElement('div');
+          chip.className = 'player-chip';
+          chip.textContent = p.name;
+          lobbyRoster.appendChild(chip);
+        });
+      }
+      lastRoundId = null;
+    } else if (!state.current_round) {
+      setTheme('solo');
+      viewLobby.classList.add('hidden');
+      viewWaiting.classList.remove('hidden');
+      viewRound.classList.add('hidden');
+    } else {
+      const r = state.current_round;
+      setTheme(r.category || 'solo');
+      viewLobby.classList.add('hidden');
+      viewWaiting.classList.add('hidden');
+      viewRound.classList.remove('hidden');
+
+      roundTag.textContent = `ROUND #${r.round_number}`;
+      categoryTag.textContent = CATEGORY_LABELS[r.category] || 'EVENT';
+      roundIcon.textContent = r.icon || '🍺';
+      roundSubtitle.textContent = r.subtitle || r.title || '';
+      roundHeadline.textContent = r.headline || '';
+      roundMessage.textContent = r.message || '';
+
+      // Trigger reveal animation, confetti & sound only when a new round lands
+      if (r.id !== lastRoundId) {
+        lastRoundId = r.id;
+        lastBeepSecond = null;
+        playedBuzzerForRound = null;
+        viewRound.classList.remove('pop-in');
+        void viewRound.offsetWidth;
+        viewRound.classList.add('pop-in');
+
+        burstConfetti(r.type === 'event');
+        if (r.type === 'event') {
+          playEventFanfare();
+        } else {
+          playSoloChime();
+        }
+      }
+    }
+
+    // Optional Leaderboard Strip
+    if (state.settings?.show_leaderboard && activePlayers.length > 0 && state.status !== 'idle') {
+      leaderboardStrip.classList.remove('hidden');
+      const sorted = [...activePlayers].sort((a, b) => (b.drinks || 0) - (a.drinks || 0)).slice(0, 6);
+      leaderboardStrip.innerHTML = sorted
+        .map((p, idx) => {
+          const medal = idx === 0 && p.drinks > 0 ? '👑 ' : '';
+          return `<div class="lb-pill"><span>${medal}${escapeHtml(p.name)}</span><span class="lb-count">${p.drinks || 0} 🍺</span></div>`;
+        })
+        .join('');
+    } else {
+      leaderboardStrip.classList.add('hidden');
+    }
+
+    // Bottom countdown visibility
+    if (state.status === 'idle') {
+      countdownWrap.classList.add('hidden');
+      surpriseWrap.classList.add('hidden');
+    } else if (state.settings?.show_countdown === false) {
+      countdownWrap.classList.add('hidden');
+      surpriseWrap.classList.remove('hidden');
+    } else {
+      surpriseWrap.classList.add('hidden');
+      countdownWrap.classList.remove('hidden');
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // ------------------------------------------------------------------
+  // 60fps Timer & Action Countdown Ticker
+  // ------------------------------------------------------------------
+  function tickTimers() {
+    if (latestState && latestState.status !== 'idle') {
+      const now = serverNow();
+
+      // 1. Next round countdown bar
+      if (latestState.status === 'paused') {
+        countdownLabel.textContent = 'GAME PAUSED';
+        countdownTime.textContent = formatMMSS(latestState.remaining_seconds || 0);
+        const pct = totalIntervalSec > 0 ? Math.min(100, Math.max(0, ((latestState.remaining_seconds || 0) / totalIntervalSec) * 100)) : 0;
+        progressFill.style.width = `${pct}%`;
+      } else if (latestState.next_trigger_at) {
+        const rem = Math.max(0, latestState.next_trigger_at - now);
+        countdownLabel.textContent = 'NEXT CALLOUT IN';
+        countdownTime.textContent = formatMMSS(rem);
+        const pct = totalIntervalSec > 0 ? Math.min(100, Math.max(0, (rem / totalIntervalSec) * 100)) : 0;
+        progressFill.style.width = `${pct}%`;
+      }
+
+      // 2. Timed Action Challenge (e.g., 3s prep -> 5s Touch Tag!)
+      const r = latestState.current_round;
+      if (r && r.action_seconds > 0 && r.action_start_at && r.action_end_at) {
+        actionTimerBox.classList.remove('hidden');
+        actionTimerBox.classList.remove('phase-prep', 'phase-active', 'phase-done');
+        viewRound.classList.remove('urgent-pulse');
+
+        if (now < r.action_start_at) {
+          // Prep countdown
+          const prepRem = Math.max(0, r.action_start_at - now);
+          const secInt = Math.ceil(prepRem);
+          actionTimerBox.classList.add('phase-prep');
+          actionPhaseLabel.textContent = 'GET READY!';
+          actionCountdownNum.textContent = String(secInt);
+          const frac = r.prep_seconds > 0 ? (prepRem / r.prep_seconds) * 100 : 100;
+          actionBarFill.style.width = `${Math.min(100, Math.max(0, frac))}%`;
+
+          const beepKey = `prep-${r.id}-${secInt}`;
+          if (lastBeepSecond !== beepKey) {
+            lastBeepSecond = beepKey;
+            playTick(false);
+          }
+        } else if (now < r.action_end_at) {
+          // ACTIVE GO PHASE!
+          const actRem = Math.max(0, r.action_end_at - now);
+          const secInt = Math.ceil(actRem);
+          actionTimerBox.classList.add('phase-active');
+          viewRound.classList.add('urgent-pulse');
+          actionPhaseLabel.textContent = 'GO! GO! GO!';
+          actionCountdownNum.textContent = `${actRem.toFixed(1)}s`;
+          const frac = (actRem / r.action_seconds) * 100;
+          actionBarFill.style.width = `${Math.min(100, Math.max(0, frac))}%`;
+
+          const beepKey = `act-${r.id}-${secInt}`;
+          if (lastBeepSecond !== beepKey) {
+            lastBeepSecond = beepKey;
+            playTick(true);
+          }
+        } else {
+          // Finished
+          actionTimerBox.classList.add('phase-done');
+          actionPhaseLabel.textContent = "TIME'S UP! DRINK!";
+          actionCountdownNum.textContent = '0.0s';
+          actionBarFill.style.width = '0%';
+
+          if (playedBuzzerForRound !== r.id && now - r.action_end_at < 3.0) {
+            playedBuzzerForRound = r.id;
+            playBuzzer();
+          }
+        }
+      } else {
+        actionTimerBox.classList.add('hidden');
+        viewRound.classList.remove('urgent-pulse');
+      }
+    }
+
+    requestAnimationFrame(tickTimers);
+  }
+  requestAnimationFrame(tickTimers);
+
+  // ------------------------------------------------------------------
+  // Live SSE Connection with Auto-Reconnect
+  // ------------------------------------------------------------------
+  function connectSSE() {
+    const es = new EventSource('/api/stream');
+    es.addEventListener('open', () => {
+      liveDot.classList.add('connected');
+    });
+    es.addEventListener('state', (ev) => {
+      try {
+        const state = JSON.parse(ev.data);
+        renderState(state);
+      } catch (err) {
+        console.error('Failed to parse SSE state:', err);
+      }
+    });
+    es.addEventListener('error', () => {
+      liveDot.classList.remove('connected');
+      es.close();
+      setTimeout(connectSSE, 2000);
+    });
+  }
+
+  // Initial fetch + SSE
+  fetch('/api/state')
+    .then((r) => r.json())
+    .then(renderState)
+    .catch(() => {});
+  connectSSE();
+})();

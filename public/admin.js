@@ -1,0 +1,663 @@
+(() => {
+  // ------------------------------------------------------------------
+  // Toast & API Helpers
+  // ------------------------------------------------------------------
+  const toastContainer = document.getElementById('toast-container');
+
+  function toast(msg, type = 'success') {
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.textContent = msg;
+    toastContainer.appendChild(el);
+    setTimeout(() => el.remove(), 3200);
+  }
+
+  async function api(path, options = {}) {
+    const opts = {
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      ...options,
+    };
+    if (opts.body && typeof opts.body !== 'string') {
+      opts.body = JSON.stringify(opts.body);
+    }
+    const res = await fetch(path, opts);
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && path !== '/api/login') {
+      showLogin();
+      throw new Error(data.error || 'Session expired. Please log in again.');
+    }
+    if (!res.ok) {
+      throw new Error(data.error || `Request failed (${res.status})`);
+    }
+    return data;
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // ------------------------------------------------------------------
+  // DOM Elements
+  // ------------------------------------------------------------------
+  const loginView = document.getElementById('login-view');
+  const dashboardView = document.getElementById('dashboard-view');
+  const loginForm = document.getElementById('login-form');
+  const loginError = document.getElementById('login-error');
+
+  const dashStatusPill = document.getElementById('dash-status-pill');
+  const liveCurrentText = document.getElementById('live-current-text');
+  const metaActivePlayers = document.getElementById('meta-active-players');
+  const metaRound = document.getElementById('meta-round');
+  const metaCountdown = document.getElementById('meta-countdown');
+  const adminCurseRow = document.getElementById('admin-curse-row');
+  const adminCurseText = document.getElementById('admin-curse-text');
+  const btnClearCurse = document.getElementById('btn-clear-curse');
+
+  const btnStart = document.getElementById('btn-start');
+  const btnPause = document.getElementById('btn-pause');
+  const btnResume = document.getElementById('btn-resume');
+  const btnTriggerNow = document.getElementById('btn-trigger-now');
+  const btnTriggerEvent = document.getElementById('btn-trigger-event');
+  const btnStop = document.getElementById('btn-stop');
+  const btnLogout = document.getElementById('btn-logout');
+
+  const tabPlayerCount = document.getElementById('tab-player-count');
+  const tabEventCount = document.getElementById('tab-event-count');
+
+  const addPlayerForm = document.getElementById('add-player-form');
+  const playerInput = document.getElementById('player-input');
+  const playersList = document.getElementById('players-list');
+  const btnResetStats = document.getElementById('btn-reset-stats');
+
+  const settingsForm = document.getElementById('settings-form');
+  const setPartyTitle = document.getElementById('set-party-title');
+  const fixedIntervalGroup = document.getElementById('fixed-interval-group');
+  const randomIntervalGroup = document.getElementById('random-interval-group');
+  const setFixedMin = document.getElementById('set-fixed-min');
+  const setFixedSec = document.getElementById('set-fixed-sec');
+  const setMinMin = document.getElementById('set-min-min');
+  const setMinSec = document.getElementById('set-min-sec');
+  const setMaxMin = document.getElementById('set-max-min');
+  const setMaxSec = document.getElementById('set-max-sec');
+  const setEventChance = document.getElementById('set-event-chance');
+  const eventChanceVal = document.getElementById('event-chance-val');
+  const setAvoidRepeat = document.getElementById('set-avoid-repeat');
+  const setShowCountdown = document.getElementById('set-show-countdown');
+  const setShowLeaderboard = document.getElementById('set-show-leaderboard');
+  const setSoundEnabled = document.getElementById('set-sound-enabled');
+
+  const addEventForm = document.getElementById('add-event-form');
+  const eventsList = document.getElementById('events-list');
+  const historyList = document.getElementById('history-list');
+  const credsForm = document.getElementById('creds-form');
+
+  // ------------------------------------------------------------------
+  // State & SSE
+  // ------------------------------------------------------------------
+  let currentState = null;
+  let serverOffsetSec = 0;
+  let sse = null;
+  let settingsInitialized = false;
+
+  function showLogin() {
+    if (sse) {
+      sse.close();
+      sse = null;
+    }
+    dashboardView.classList.add('hidden');
+    loginView.classList.remove('hidden');
+    document.getElementById('login-username').focus();
+  }
+
+  function showDashboard() {
+    loginView.classList.add('hidden');
+    dashboardView.classList.remove('hidden');
+    connectSSE();
+  }
+
+  function connectSSE() {
+    if (sse) sse.close();
+    sse = new EventSource('/api/stream');
+    sse.addEventListener('state', (ev) => {
+      try {
+        renderState(JSON.parse(ev.data));
+      } catch (e) {}
+    });
+    sse.addEventListener('error', () => {
+      if (sse) sse.close();
+      sse = null;
+      setTimeout(() => {
+        if (!dashboardView.classList.contains('hidden')) connectSSE();
+      }, 2500);
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Auth
+  // ------------------------------------------------------------------
+  loginForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    loginError.classList.add('hidden');
+    const username = document.getElementById('login-username').value;
+    const password = document.getElementById('login-password').value;
+    try {
+      await api('/api/login', { method: 'POST', body: { username, password } });
+      document.getElementById('login-password').value = '';
+      settingsInitialized = false;
+      showDashboard();
+      const state = await api('/api/state');
+      renderState(state);
+      toast('Welcome back, host!');
+    } catch (err) {
+      loginError.textContent = err.message;
+      loginError.classList.remove('hidden');
+    }
+  });
+
+  btnLogout.addEventListener('click', async () => {
+    try {
+      await api('/api/logout', { method: 'POST' });
+    } catch (_) {}
+    showLogin();
+  });
+
+  // ------------------------------------------------------------------
+  // Tabs
+  // ------------------------------------------------------------------
+  document.querySelectorAll('.tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
+      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById(btn.dataset.tab).classList.add('active');
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // Live Controls
+  // ------------------------------------------------------------------
+  btnStart.addEventListener('click', async () => {
+    try {
+      await api('/api/game/start', { method: 'POST', body: { immediate: true } });
+      toast('Party started! Let the chaos begin!');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  btnPause.addEventListener('click', async () => {
+    try {
+      await api('/api/game/pause', { method: 'POST' });
+      toast('Game paused.');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  btnResume.addEventListener('click', async () => {
+    try {
+      await api('/api/game/resume', { method: 'POST' });
+      toast('Game resumed!');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  btnStop.addEventListener('click', async () => {
+    try {
+      await api('/api/game/stop', { method: 'POST' });
+      toast('Returned to lobby.');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  btnTriggerNow.addEventListener('click', async () => {
+    try {
+      await api('/api/game/trigger', { method: 'POST', body: {} });
+      toast('Triggered next round!');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  btnTriggerEvent.addEventListener('click', async () => {
+    try {
+      await api('/api/game/trigger', { method: 'POST', body: { force_type: 'event' } });
+      toast('Random event unleashed!');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  btnClearCurse.addEventListener('click', async () => {
+    try {
+      await api('/api/game/clear-curse', { method: 'POST' });
+      toast('Curse lifted!');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // Players CRUD
+  // ------------------------------------------------------------------
+  addPlayerForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const raw = playerInput.value.trim();
+    if (!raw) return;
+    const names = raw
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (names.length === 0) return;
+
+    try {
+      if (names.length === 1) {
+        await api('/api/players', { method: 'POST', body: { name: names[0] } });
+        toast(`Added ${names[0]}!`);
+      } else {
+        const res = await api('/api/players', { method: 'POST', body: { names } });
+        toast(`Added ${res.added.length} players!`);
+      }
+      playerInput.value = '';
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  btnResetStats.addEventListener('click', async () => {
+    if (!confirm('Reset all drink counters and round history?')) return;
+    try {
+      await api('/api/game/reset', { method: 'POST' });
+      toast('Stats and history reset.');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // Settings Form
+  // ------------------------------------------------------------------
+  function syncIntervalModeUI() {
+    const mode = document.querySelector('input[name="interval_mode"]:checked')?.value || 'fixed';
+    fixedIntervalGroup.classList.toggle('hidden', mode !== 'fixed');
+    randomIntervalGroup.classList.toggle('hidden', mode !== 'random');
+  }
+
+  document.querySelectorAll('input[name="interval_mode"]').forEach((r) => {
+    r.addEventListener('change', syncIntervalModeUI);
+  });
+
+  setEventChance.addEventListener('input', () => {
+    eventChanceVal.textContent = `${setEventChance.value}%`;
+  });
+
+  document.querySelectorAll('[data-preset-sec]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const total = parseInt(btn.dataset.presetSec, 10);
+      setFixedMin.value = String(Math.floor(total / 60));
+      setFixedSec.value = String(total % 60);
+    });
+  });
+
+  settingsForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const mode = document.querySelector('input[name="interval_mode"]:checked')?.value || 'fixed';
+    const fixedTotal = (parseInt(setFixedMin.value, 10) || 0) * 60 + (parseInt(setFixedSec.value, 10) || 0);
+    const minTotal = (parseInt(setMinMin.value, 10) || 0) * 60 + (parseInt(setMinSec.value, 10) || 0);
+    const maxTotal = (parseInt(setMaxMin.value, 10) || 0) * 60 + (parseInt(setMaxSec.value, 10) || 0);
+
+    try {
+      await api('/api/settings', {
+        method: 'PUT',
+        body: {
+          party_title: setPartyTitle.value.trim() || 'SIP & CHAOS',
+          interval_mode: mode,
+          interval_seconds: Math.max(5, fixedTotal),
+          interval_min_seconds: Math.max(5, minTotal),
+          interval_max_seconds: Math.max(5, maxTotal),
+          event_chance: parseInt(setEventChance.value, 10),
+          avoid_back_to_back: setAvoidRepeat.checked,
+          show_countdown: setShowCountdown.checked,
+          show_leaderboard: setShowLeaderboard.checked,
+          sound_enabled: setSoundEnabled.checked,
+        },
+      });
+      toast('Settings saved & synced to TV!');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // Custom Events Form
+  // ------------------------------------------------------------------
+  document.querySelectorAll('.insert-token').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ta = document.getElementById('evt-desc');
+      ta.value = `${ta.value}${ta.value && !ta.value.endsWith(' ') ? ' ' : ''}${btn.dataset.token}`;
+      ta.focus();
+    });
+  });
+
+  addEventForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/events', {
+        method: 'POST',
+        body: {
+          icon: document.getElementById('evt-icon').value.trim() || '🎲',
+          title: document.getElementById('evt-title').value.trim(),
+          category: document.getElementById('evt-category').value,
+          description: document.getElementById('evt-desc').value.trim(),
+          prep_seconds: parseInt(document.getElementById('evt-prep').value, 10) || 0,
+          action_seconds: parseInt(document.getElementById('evt-action').value, 10) || 0,
+        },
+      });
+      addEventForm.reset();
+      document.getElementById('evt-icon').value = '🔥';
+      document.getElementById('evt-prep').value = '0';
+      document.getElementById('evt-action').value = '0';
+      toast('Custom event added to the deck!');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // Credentials Form
+  // ------------------------------------------------------------------
+  credsForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/auth/credentials', {
+        method: 'POST',
+        body: {
+          current_password: document.getElementById('cred-current').value,
+          new_username: document.getElementById('cred-new-user').value.trim() || null,
+          new_password: document.getElementById('cred-new-pass').value || null,
+        },
+      });
+      credsForm.reset();
+      toast('Admin login credentials updated!');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // Render State
+  // ------------------------------------------------------------------
+  function hydrateSettingsForm(s) {
+    setPartyTitle.value = s.party_title || 'SIP & CHAOS';
+    const modeRadio = document.querySelector(`input[name="interval_mode"][value="${s.interval_mode || 'fixed'}"]`);
+    if (modeRadio) modeRadio.checked = true;
+    syncIntervalModeUI();
+
+    const fSec = s.interval_seconds ?? 180;
+    setFixedMin.value = String(Math.floor(fSec / 60));
+    setFixedSec.value = String(fSec % 60);
+
+    const lo = s.interval_min_seconds ?? 120;
+    setMinMin.value = String(Math.floor(lo / 60));
+    setMinSec.value = String(lo % 60);
+
+    const hi = s.interval_max_seconds ?? 300;
+    setMaxMin.value = String(Math.floor(hi / 60));
+    setMaxSec.value = String(hi % 60);
+
+    setEventChance.value = String(s.event_chance ?? 40);
+    eventChanceVal.textContent = `${s.event_chance ?? 40}%`;
+    setAvoidRepeat.checked = s.avoid_back_to_back !== false;
+    setShowCountdown.checked = s.show_countdown !== false;
+    setShowLeaderboard.checked = Boolean(s.show_leaderboard);
+    setSoundEnabled.checked = s.sound_enabled !== false;
+  }
+
+  function renderState(state) {
+    currentState = state;
+    if (typeof state.server_time === 'number') {
+      serverOffsetSec = state.server_time - Date.now() / 1000;
+    }
+
+    if (!settingsInitialized && state.settings) {
+      hydrateSettingsForm(state.settings);
+      settingsInitialized = true;
+    }
+
+    // Status Pill & Controls
+    dashStatusPill.className = 'pill';
+    if (state.status === 'running') {
+      dashStatusPill.textContent = 'LIVE';
+      dashStatusPill.classList.add('pill-running');
+    } else if (state.status === 'paused') {
+      dashStatusPill.textContent = 'PAUSED';
+      dashStatusPill.classList.add('pill-paused');
+    } else {
+      dashStatusPill.textContent = 'LOBBY';
+      dashStatusPill.classList.add('pill-idle');
+    }
+
+    btnStart.classList.toggle('hidden', state.status !== 'idle');
+    btnPause.classList.toggle('hidden', state.status !== 'running');
+    btnResume.classList.toggle('hidden', state.status !== 'paused');
+    btnStop.classList.toggle('hidden', state.status === 'idle');
+
+    // Live Summary
+    if (state.status === 'idle') {
+      liveCurrentText.textContent = 'Waiting in Lobby — Add players & hit Start!';
+    } else if (state.current_round) {
+      const r = state.current_round;
+      liveCurrentText.textContent = `${r.icon || '🍺'} ${r.headline} — ${r.message}`;
+    } else {
+      liveCurrentText.textContent = 'Game running — waiting for first callout...';
+    }
+
+    metaActivePlayers.textContent = String(state.active_player_count || 0);
+    metaRound.textContent = String(state.round_counter || 0);
+
+    if (state.active_curse && state.status !== 'idle') {
+      adminCurseRow.classList.remove('hidden');
+      adminCurseText.textContent = state.active_curse.message;
+    } else {
+      adminCurseRow.classList.add('hidden');
+    }
+
+    // Render Players
+    const players = state.players || [];
+    tabPlayerCount.textContent = String(players.length);
+    if (players.length === 0) {
+      playersList.innerHTML = `<div class="empty-state">No players yet! Add your friends on the left to get started.</div>`;
+    } else {
+      playersList.innerHTML = players
+        .map(
+          (p) => `
+          <div class="player-item ${p.active ? '' : 'benched'}">
+            <div class="player-info">
+              <span class="player-name">${escapeHtml(p.name)}</span>
+              <span class="drink-badge">🍺 ${p.drinks || 0}</span>
+              ${p.active ? '' : '<span class="muted-sm">(benched)</span>'}
+            </div>
+            <div class="player-actions">
+              <button class="btn btn-xs btn-ghost js-force-player" data-id="${p.id}" title="Make ${escapeHtml(p.name)} drink now!">🍺</button>
+              <button class="btn btn-xs btn-ghost js-toggle-player" data-id="${p.id}" data-active="${p.active ? '1' : '0'}">${p.active ? 'Bench' : 'Activate'}</button>
+              <button class="btn btn-xs btn-danger-outline js-del-player" data-id="${p.id}" title="Remove player">✕</button>
+            </div>
+          </div>`
+        )
+        .join('');
+
+      playersList.querySelectorAll('.js-force-player').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            await api('/api/game/trigger', {
+              method: 'POST',
+              body: { force_type: 'player', force_player_id: btn.dataset.id },
+            });
+            toast('Target locked! Drink triggered!');
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      });
+
+      playersList.querySelectorAll('.js-toggle-player').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const isActive = btn.dataset.active === '1';
+          try {
+            await api(`/api/players/${btn.dataset.id}`, {
+              method: 'PATCH',
+              body: { active: !isActive },
+            });
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      });
+
+      playersList.querySelectorAll('.js-del-player').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            await api(`/api/players/${btn.dataset.id}`, { method: 'DELETE' });
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      });
+    }
+
+    // Render Events
+    const events = state.events || [];
+    const enabledCount = events.filter((e) => e.enabled).length;
+    tabEventCount.textContent = `${enabledCount}/${events.length}`;
+    eventsList.innerHTML = events
+      .map((ev) => {
+        const timerText =
+          ev.action_seconds > 0
+            ? `<span class="timer-badge">⏱ ${ev.prep_seconds ? `${ev.prep_seconds}s prep + ` : ''}${ev.action_seconds}s timer</span>`
+            : '';
+        return `
+        <div class="event-item ${ev.enabled ? '' : 'disabled'}">
+          <div class="event-main">
+            <div class="event-header">
+              <span>${escapeHtml(ev.icon || '🎲')}</span>
+              <span class="event-title">${escapeHtml(ev.title)}</span>
+              <span class="cat-badge cat-${escapeHtml(ev.category)}">${escapeHtml(ev.category)}</span>
+              ${timerText}
+            </div>
+            <div class="event-desc">${escapeHtml(ev.description)}</div>
+          </div>
+          <div class="event-actions">
+            <button class="btn btn-xs btn-accent js-fire-event" data-id="${ev.id}" title="Trigger this event right now!">⚡</button>
+            <input type="checkbox" class="js-toggle-event" data-id="${ev.id}" ${ev.enabled ? 'checked' : ''} title="Enable / Disable" />
+            ${
+              ev.builtin
+                ? ''
+                : `<button class="btn btn-xs btn-danger-outline js-del-event" data-id="${ev.id}" title="Delete custom event">✕</button>`
+            }
+          </div>
+        </div>`;
+      })
+      .join('');
+
+    eventsList.querySelectorAll('.js-fire-event').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await api('/api/game/trigger', {
+            method: 'POST',
+            body: { force_event_id: btn.dataset.id },
+          });
+          toast('Event fired on TV!');
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    });
+
+    eventsList.querySelectorAll('.js-toggle-event').forEach((cb) => {
+      cb.addEventListener('change', async () => {
+        try {
+          await api(`/api/events/${cb.dataset.id}`, {
+            method: 'PATCH',
+            body: { enabled: cb.checked },
+          });
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    });
+
+    eventsList.querySelectorAll('.js-del-event').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await api(`/api/events/${btn.dataset.id}`, { method: 'DELETE' });
+          toast('Custom event deleted.');
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    });
+
+    // Render History
+    const history = state.history || [];
+    if (history.length === 0) {
+      historyList.innerHTML = `<div class="empty-state">No rounds played yet tonight.</div>`;
+    } else {
+      historyList.innerHTML = history
+        .map((h) => {
+          const dt = h.triggered_at ? new Date(h.triggered_at * 1000).toLocaleTimeString() : '';
+          return `
+          <div class="history-item">
+            <div class="history-top">
+              <strong>Round #${h.round_number} • ${escapeHtml(h.type === 'event' ? h.title : 'Solo Drink')}</strong>
+              <span>${dt}</span>
+            </div>
+            <div class="history-msg">${escapeHtml(h.icon || '🍺')} <strong>${escapeHtml(h.headline)}</strong> — ${escapeHtml(h.message)}</div>
+          </div>`;
+        })
+        .join('');
+    }
+  }
+
+  // Live countdown ticker in admin header
+  function tickAdminCountdown() {
+    if (currentState) {
+      if (currentState.status === 'running' && currentState.next_trigger_at) {
+        const now = Date.now() / 1000 + serverOffsetSec;
+        const rem = Math.max(0, Math.ceil(currentState.next_trigger_at - now));
+        const m = Math.floor(rem / 60);
+        const s = rem % 60;
+        metaCountdown.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      } else if (currentState.status === 'paused' && typeof currentState.remaining_seconds === 'number') {
+        const rem = Math.max(0, Math.ceil(currentState.remaining_seconds));
+        const m = Math.floor(rem / 60);
+        const s = rem % 60;
+        metaCountdown.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')} (paused)`;
+      } else {
+        metaCountdown.textContent = '--:--';
+      }
+    }
+    setTimeout(tickAdminCountdown, 250);
+  }
+  tickAdminCountdown();
+
+  // ------------------------------------------------------------------
+  // Boot Check
+  // ------------------------------------------------------------------
+  api('/api/me')
+    .then((me) => {
+      if (me.authenticated) {
+        showDashboard();
+        return api('/api/state').then(renderState);
+      } else {
+        showLogin();
+      }
+    })
+    .catch(() => showLogin());
+})();

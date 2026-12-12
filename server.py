@@ -1,0 +1,514 @@
+import argparse
+import hashlib
+import hmac
+import http.cookies
+import json
+import mimetypes
+import os
+import queue
+import secrets
+import socket
+import threading
+import time
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
+
+from game_engine import DATA_DIR, GameEngine
+
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+PUBLIC_DIR = os.path.join(BASE_DIR, "public")
+AUTH_FILE = os.path.join(DATA_DIR, "auth.json")
+SESSION_COOKIE = "dg_session"
+SESSION_TTL_SECONDS = 60 * 60 * 24  # 24 hours
+
+
+class AuthManager:
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._sessions: Dict[str, Tuple[str, float]] = {}  # token -> (username, expires_at)
+        self._username = "admin"
+        self._salt = ""
+        self._password_hash = ""
+        self._load_or_init()
+
+    @staticmethod
+    def _hash_password(password: str, salt: str) -> str:
+        return hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000
+        ).hex()
+
+    def _load_or_init(self) -> None:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        if os.path.exists(AUTH_FILE):
+            try:
+                with open(AUTH_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                self._username = str(data["username"])
+                self._salt = str(data["salt"])
+                self._password_hash = str(data["password_hash"])
+                return
+            except Exception as exc:
+                print(f"[Auth] Warning: failed to load auth.json ({exc}), resetting to admin/admin.")
+
+        self._username = "admin"
+        self._salt = secrets.token_hex(16)
+        self._password_hash = self._hash_password("admin", self._salt)
+        self._save()
+
+    def _save(self) -> None:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        payload = {
+            "username": self._username,
+            "salt": self._salt,
+            "password_hash": self._password_hash,
+        }
+        tmp = AUTH_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+        os.replace(tmp, AUTH_FILE)
+
+    def login(self, username: str, password: str) -> Optional[str]:
+        with self._lock:
+            if not hmac.compare_digest(username.strip(), self._username):
+                return None
+            candidate = self._hash_password(password, self._salt)
+            if not hmac.compare_digest(candidate, self._password_hash):
+                return None
+            token = secrets.token_urlsafe(32)
+            self._sessions[token] = (self._username, time.time() + SESSION_TTL_SECONDS)
+            return token
+
+    def validate(self, token: Optional[str]) -> Optional[str]:
+        if not token:
+            return None
+        with self._lock:
+            entry = self._sessions.get(token)
+            if not entry:
+                return None
+            username, expires_at = entry
+            if time.time() > expires_at:
+                self._sessions.pop(token, None)
+                return None
+            return username
+
+    def logout(self, token: Optional[str]) -> None:
+        if not token:
+            return
+        with self._lock:
+            self._sessions.pop(token, None)
+
+    def update_credentials(
+        self, current_password: str, new_username: Optional[str], new_password: Optional[str]
+    ) -> None:
+        with self._lock:
+            candidate = self._hash_password(current_password, self._salt)
+            if not hmac.compare_digest(candidate, self._password_hash):
+                raise ValueError("Current password is incorrect.")
+            if new_username is not None and new_username.strip():
+                self._username = new_username.strip()[:32]
+            if new_password is not None and len(new_password) > 0:
+                if len(new_password) < 4:
+                    raise ValueError("New password must be at least 4 characters.")
+                self._salt = secrets.token_hex(16)
+                self._password_hash = self._hash_password(new_password, self._salt)
+            self._save()
+
+
+class SSEBroker:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._subscribers: List[queue.Queue] = []
+
+    def subscribe(self) -> queue.Queue:
+        q: queue.Queue = queue.Queue(maxsize=20)
+        with self._lock:
+            self._subscribers.append(q)
+        return q
+
+    def unsubscribe(self, q: queue.Queue) -> None:
+        with self._lock:
+            if q in self._subscribers:
+                self._subscribers.remove(q)
+
+    def publish(self, event_name: str, data: Dict[str, Any]) -> None:
+        payload = f"event: {event_name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8")
+        with self._lock:
+            subscribers = list(self._subscribers)
+        for q in subscribers:
+            try:
+                q.put_nowait(payload)
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                    q.put_nowait(payload)
+                except Exception:
+                    pass
+
+
+broker = SSEBroker()
+auth = AuthManager()
+engine = GameEngine(on_change=lambda state: broker.publish("state", state))
+
+
+class DrinkingGameHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        # Keep console clean; only log errors or important requests
+        if args and len(args) >= 2 and str(args[1]).startswith(("4", "5")):
+            super().log_message(format, *args)
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+    def _get_session_token(self) -> Optional[str]:
+        raw_cookie = self.headers.get("Cookie")
+        if not raw_cookie:
+            return None
+        jar = http.cookies.SimpleCookie()
+        try:
+            jar.load(raw_cookie)
+        except Exception:
+            return None
+        morsel = jar.get(SESSION_COOKIE)
+        return morsel.value if morsel else None
+
+    def _require_auth(self) -> Optional[str]:
+        user = auth.validate(self._get_session_token())
+        if not user:
+            self._send_json({"error": "Unauthorized. Please log in."}, HTTPStatus.UNAUTHORIZED)
+            return None
+        return user
+
+    def _read_json_body(self) -> Dict[str, Any]:
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if length <= 0:
+            return {}
+        if length > 1_000_000:
+            raise ValueError("Request body too large.")
+        raw = self.rfile.read(length)
+        if not raw:
+            return {}
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("JSON body must be an object.")
+        return data
+
+    def _send_json(
+        self,
+        data: Any,
+        status: int = HTTPStatus.OK,
+        extra_headers: Optional[List[Tuple[str, str]]] = None,
+    ) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers:
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _serve_file(self, rel_path: str) -> None:
+        safe_path = os.path.normpath(os.path.join(PUBLIC_DIR, rel_path.lstrip("/")))
+        if not safe_path.startswith(os.path.normpath(PUBLIC_DIR)) or not os.path.isfile(safe_path):
+            self.send_error(HTTPStatus.NOT_FOUND, "File not found")
+            return
+        mime, _ = mimetypes.guess_type(safe_path)
+        if not mime:
+            mime = "application/octet-stream"
+        if mime.startswith("text/") or mime in ("application/javascript", "application/json"):
+            mime += "; charset=utf-8"
+        with open(safe_path, "rb") as f:
+            content = f.read()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(content)
+
+    # ------------------------------------------------------------------
+    # GET Routes
+    # ------------------------------------------------------------------
+    def do_GET(self) -> None:
+        path = urlparse(self.path).path
+
+        if path == "/api/state":
+            self._send_json(engine.get_public_state())
+            return
+
+        if path == "/api/me":
+            user = auth.validate(self._get_session_token())
+            self._send_json({"authenticated": bool(user), "username": user})
+            return
+
+        if path == "/api/stream":
+            self._handle_sse()
+            return
+
+        # Static pages & assets
+        if path in ("/", "/index.html"):
+            self._serve_file("index.html")
+            return
+        if path in ("/admin", "/admin/", "/admin.html"):
+            self._serve_file("admin.html")
+            return
+
+        self._serve_file(path)
+
+    def _handle_sse(self) -> None:
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        q = broker.subscribe()
+        try:
+            # Push initial snapshot immediately
+            initial = engine.get_public_state()
+            init_payload = f"event: state\ndata: {json.dumps(initial, ensure_ascii=False)}\n\n".encode("utf-8")
+            self.wfile.write(init_payload)
+            self.wfile.flush()
+
+            while True:
+                try:
+                    msg = q.get(timeout=15)
+                    self.wfile.write(msg)
+                    self.wfile.flush()
+                except queue.Empty:
+                    # Heartbeat keepalive
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass
+        finally:
+            broker.unsubscribe(q)
+
+    # ------------------------------------------------------------------
+    # POST Routes
+    # ------------------------------------------------------------------
+    def do_POST(self) -> None:
+        path = urlparse(self.path).path
+        try:
+            body = self._read_json_body()
+        except Exception as exc:
+            self._send_json({"error": f"Invalid JSON: {exc}"}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/login":
+            username = str(body.get("username", ""))
+            password = str(body.get("password", ""))
+            token = auth.login(username, password)
+            if not token:
+                self._send_json({"error": "Invalid username or password."}, HTTPStatus.UNAUTHORIZED)
+                return
+            cookie = f"{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_TTL_SECONDS}"
+            self._send_json(
+                {"ok": True, "username": username.strip()},
+                HTTPStatus.OK,
+                extra_headers=[("Set-Cookie", cookie)],
+            )
+            return
+
+        if path == "/api/logout":
+            auth.logout(self._get_session_token())
+            cookie = f"{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+            self._send_json({"ok": True}, HTTPStatus.OK, extra_headers=[("Set-Cookie", cookie)])
+            return
+
+        # All remaining POST endpoints require auth
+        if not self._require_auth():
+            return
+
+        try:
+            if path == "/api/players":
+                if "names" in body and isinstance(body["names"], list):
+                    added = engine.add_players_bulk([str(n) for n in body["names"]])
+                    self._send_json({"added": added, "state": engine.get_public_state()}, HTTPStatus.CREATED)
+                else:
+                    player = engine.add_player(str(body.get("name", "")))
+                    self._send_json({"player": player, "state": engine.get_public_state()}, HTTPStatus.CREATED)
+                return
+
+            if path == "/api/events":
+                evt = engine.add_event(body)
+                self._send_json({"event": evt, "state": engine.get_public_state()}, HTTPStatus.CREATED)
+                return
+
+            if path == "/api/game/start":
+                immediate = bool(body.get("immediate", True))
+                state = engine.start_game(immediate=immediate)
+                self._send_json(state)
+                return
+
+            if path == "/api/game/pause":
+                self._send_json(engine.pause_game())
+                return
+
+            if path == "/api/game/resume":
+                self._send_json(engine.resume_game())
+                return
+
+            if path == "/api/game/stop":
+                self._send_json(engine.stop_game())
+                return
+
+            if path == "/api/game/reset":
+                self._send_json(engine.reset_stats())
+                return
+
+            if path == "/api/game/clear-curse":
+                self._send_json(engine.clear_curse())
+                return
+
+            if path == "/api/game/trigger":
+                state = engine.trigger_next_round(
+                    force_type=body.get("force_type"),
+                    force_player_id=body.get("force_player_id"),
+                    force_event_id=body.get("force_event_id"),
+                )
+                self._send_json(state)
+                return
+
+            if path == "/api/auth/credentials":
+                auth.update_credentials(
+                    current_password=str(body.get("current_password", "")),
+                    new_username=body.get("new_username"),
+                    new_password=body.get("new_password"),
+                )
+                self._send_json({"ok": True})
+                return
+
+            self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        except KeyError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
+        except Exception as exc:
+            self._send_json({"error": f"Server error: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    # ------------------------------------------------------------------
+    # PUT / PATCH Routes
+    # ------------------------------------------------------------------
+    def do_PUT(self) -> None:
+        self._handle_update()
+
+    def do_PATCH(self) -> None:
+        self._handle_update()
+
+    def _handle_update(self) -> None:
+        if not self._require_auth():
+            return
+        path = urlparse(self.path).path
+        try:
+            body = self._read_json_body()
+        except Exception as exc:
+            self._send_json({"error": f"Invalid JSON: {exc}"}, HTTPStatus.BAD_REQUEST)
+            return
+
+        try:
+            if path == "/api/settings":
+                settings = engine.update_settings(body)
+                self._send_json({"settings": settings, "state": engine.get_public_state()})
+                return
+
+            if path.startswith("/api/players/"):
+                player_id = path.split("/api/players/", 1)[1].strip("/")
+                player = engine.update_player(player_id, body)
+                self._send_json({"player": player, "state": engine.get_public_state()})
+                return
+
+            if path.startswith("/api/events/"):
+                event_id = path.split("/api/events/", 1)[1].strip("/")
+                evt = engine.update_event(event_id, body)
+                self._send_json({"event": evt, "state": engine.get_public_state()})
+                return
+
+            self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        except KeyError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
+        except Exception as exc:
+            self._send_json({"error": f"Server error: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    # ------------------------------------------------------------------
+    # DELETE Routes
+    # ------------------------------------------------------------------
+    def do_DELETE(self) -> None:
+        if not self._require_auth():
+            return
+        path = urlparse(self.path).path
+        try:
+            if path.startswith("/api/players/"):
+                player_id = path.split("/api/players/", 1)[1].strip("/")
+                engine.delete_player(player_id)
+                self._send_json({"ok": True, "state": engine.get_public_state()})
+                return
+
+            if path.startswith("/api/events/"):
+                event_id = path.split("/api/events/", 1)[1].strip("/")
+                engine.delete_event(event_id)
+                self._send_json({"ok": True, "state": engine.get_public_state()})
+                return
+
+            self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        except KeyError as exc:
+            self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
+        except Exception as exc:
+            self._send_json({"error": f"Server error: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+
+def get_local_ip() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Sip & Chaos Drinking Game Server")
+    parser.add_argument("--host", default=os.environ.get("HOST", "0.0.0.0"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8080")))
+    args = parser.parse_args()
+
+    ThreadingHTTPServer.allow_reuse_address = True
+    server = ThreadingHTTPServer((args.host, args.port), DrinkingGameHandler)
+    lan_ip = get_local_ip()
+
+    print("=" * 60)
+    print("  SIP & CHAOS — Drinking Game Server Running!")
+    print("=" * 60)
+    print(f"  TV / Party Display : http://localhost:{args.port}")
+    print(f"  Admin Dashboard    : http://localhost:{args.port}/admin")
+    if lan_ip != "127.0.0.1":
+        print(f"  Phone / Wi-Fi URL  : http://{lan_ip}:{args.port}/admin")
+    print("  Default Login      : admin / admin")
+    print("=" * 60)
+    print("  Press Ctrl+C to stop.")
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down...")
+    finally:
+        engine.stop_engine()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

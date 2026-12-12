@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sip &amp; Chaos — Party Display</title>
+  <link rel="stylesheet" href="/display.css" />
+</head>
+<body class="theme-idle">
+  <canvas id="confetti-canvas" aria-hidden="true"></canvas>
+
+  <div class="bg-orb orb-1" aria-hidden="true"></div>
+  <div class="bg-orb orb-2" aria-hidden="true"></div>
+  <div class="bg-orb orb-3" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="top-bar">
+      <div class="brand">
+        <span class="live-dot" id="live-dot" title="Connection status"></span>
+        <span class="brand-title" id="party-title">SIP &amp; CHAOS</span>
+        <span class="status-pill" id="status-pill">LOBBY</span>
+      </div>
+
+      <div class="top-actions">
+        <button id="btn-sound" class="icon-btn" title="Toggle Sound Effects">
+          <span id="sound-icon">🔇</span>
+          <span id="sound-label">Enable Sound</span>
+        </button>
+        <button id="btn-fullscreen" class="icon-btn" title="Fullscreen">
+          <span>⛶</span>
+          <span>Fullscreen</span>
+        </button>
+        <a href="/admin" class="icon-btn admin-link" title="Open Admin Panel">
+          <span>⚙️</span>
+          <span>Admin</span>
+        </a>
+      </div>
+    </header>
+
+    <!-- Active Curse Banner -->
+    <div id="curse-banner" class="curse-banner hidden">
+      <span class="curse-badge">ACTIVE CURSE</span>
+      <span id="curse-icon">🪞</span>
+      <span id="curse-text"></span>
+    </div>
+
+    <!-- Main Stage -->
+    <main class="stage">
+      <!-- Lobby / Idle View -->
+      <section id="view-lobby" class="card lobby-card">
+        <div class="lobby-icon">🍻</div>
+        <h1 class="lobby-title" id="lobby-title">READY TO PARTY?</h1>
+        <p class="lobby-sub" id="lobby-sub">
+          Open the <a href="/admin">Admin Panel</a> to add players, pick your interval, and hit Start!
+        </p>
+
+        <div class="roster-wrap" id="lobby-roster-wrap">
+          <div class="roster-label">PLAYERS IN THE ROOM (<span id="lobby-player-count">0</span>)</div>
+          <div class="roster-chips" id="lobby-roster"></div>
+        </div>
+      </section>
+
+      <!-- Active Round View -->
+      <section id="view-round" class="card round-card hidden">
+        <div class="round-meta">
+          <span class="round-tag" id="round-tag">ROUND #1</span>
+          <span class="category-tag" id="category-tag">SOLO DRINK</span>
+        </div>
+
+        <div class="round-icon" id="round-icon">🍺</div>
+        <div class="round-subtitle" id="round-subtitle">TIME TO DRINK</div>
+        <h1 class="round-headline" id="round-headline">PLAYER NAME</h1>
+        <p class="round-message" id="round-message">Take a sip!</p>
+
+        <!-- Timed Challenge Box (e.g. 5-second Contagion Tag) -->
+        <div id="action-timer-box" class="action-timer-box hidden">
+          <div class="action-phase-label" id="action-phase-label">GET READY!</div>
+          <div class="action-countdown-num" id="action-countdown-num">5.0</div>
+          <div class="action-bar-track">
+            <div class="action-bar-fill" id="action-bar-fill"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Waiting for first round (Running but no round yet) -->
+      <section id="view-waiting" class="card lobby-card hidden">
+        <div class="lobby-icon pulse-slow">⏳</div>
+        <h1 class="lobby-title">GAME STARTED!</h1>
+        <p class="lobby-sub">Keep your drinks close — first callout coming soon...</p>
+      </section>
+    </main>
+
+    <!-- Bottom HUD -->
+    <footer class="bottom-hud">
+      <div id="leaderboard-strip" class="leaderboard-strip hidden"></div>
+
+      <div id="countdown-wrap" class="countdown-wrap hidden">
+        <div class="countdown-row">
+          <span class="countdown-label" id="countdown-label">NEXT CALLOUT IN</span>
+          <span class="countdown-time" id="countdown-time">03:00</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
+      </div>
+
+      <div id="surprise-wrap" class="surprise-wrap hidden">
+        <span class="surprise-dot"></span>
+        <span>SURPRISE TIMER ACTIVE — ANY SECOND NOW...</span>
+      </div>
+    </footer>
+  </div>
+
+  <script src="/display.js"></script>
+</body>
+</html>
