@@ -62,14 +62,14 @@ DEFAULT_EVENTS: List[Dict[str, Any]] = [
         "title": "DEMOCRACY DRINK!",
         "category": "vote",
         "icon": "🗳️",
-        "description": "Scan the QR & VOTE! Whoever gets the most votes takes 2 sips!",
+        "description": "VOTE ON YOUR PHONE! Whoever gets the most votes drinks 1 SHOT for EVERY vote they receive!",
         "enabled": True,
         "builtin": True,
         "prep_seconds": 0,
         "action_seconds": 0,
         "vote_mode": "players",
-        "vote_seconds": 20,
-        "verdict_type": "most_votes_drinks",
+        "vote_seconds": 60,
+        "verdict_type": "shots_per_vote",
     },
     {
         "id": "evt-vote-most-likely",
@@ -400,9 +400,15 @@ class GameEngine:
                 merged.update(data["settings"])
                 self.settings = merged
             if isinstance(data.get("events"), list) and len(data["events"]) > 0:
-                # Merge any newly added built-ins without wiping user edits
+                # Merge any newly added built-ins and refresh Democracy Drink rule cleanly
+                default_map = {e["id"]: e for e in DEFAULT_EVENTS}
                 existing_ids = {e.get("id") for e in data["events"]}
                 loaded_events = list(data["events"])
+                for evt in loaded_events:
+                    if evt.get("id") == "evt-vote-victim" and evt.get("verdict_type") == "most_votes_drinks":
+                        evt["description"] = default_map["evt-vote-victim"]["description"]
+                        evt["verdict_type"] = "shots_per_vote"
+                        evt["vote_seconds"] = 60
                 for default_evt in DEFAULT_EVENTS:
                     if default_evt["id"] not in existing_ids:
                         loaded_events.append(dict(default_evt))
@@ -1287,6 +1293,18 @@ class GameEngine:
                 vote["result_text"] = f"🏆 {win_names} WINS! {lose_names} takes 2 sips!"
                 for l in losers:
                     self._bump_player_drink(l.get("player_id"))
+        elif verdict_type == "shots_per_vote":
+            max_c = max(counts.values())
+            top = [o for o in options if counts.get(o["id"], 0) == max_c]
+            vote["winners"] = [o["label"] for o in top]
+            names = " & ".join(o["label"] for o in top)
+            shot_word = "SHOT" if max_c == 1 else "SHOTS"
+            if len(top) == 1:
+                vote["result_text"] = f"🗳️ {names} GOT {max_c} {'VOTE' if max_c == 1 else 'VOTES'} — TAKE {max_c} {shot_word}!"
+            else:
+                vote["result_text"] = f"🗳️ TIE: {names} ({max_c} VOTES EACH) — TAKE {max_c} {shot_word} EACH!"
+            for o in top:
+                self._bump_player_drink(o.get("player_id"), amount=max_c)
         else:
             max_c = max(counts.values())
             top = [o for o in options if counts.get(o["id"], 0) == max_c]
@@ -1304,10 +1322,10 @@ class GameEngine:
         if self.history and self.history[0].get("id") == self.current_round.get("id"):
             self.history[0] = dict(self.current_round)
 
-    def _bump_player_drink(self, player_id: Optional[str]) -> None:
+    def _bump_player_drink(self, player_id: Optional[str], amount: int = 1) -> None:
         if not player_id:
             return
         for p in self.players:
             if p["id"] == player_id:
-                p["drinks"] = int(p.get("drinks", 0)) + 1
+                p["drinks"] = int(p.get("drinks", 0)) + max(1, int(amount))
                 break
