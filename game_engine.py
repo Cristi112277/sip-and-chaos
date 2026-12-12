@@ -1157,8 +1157,10 @@ class GameEngine:
     # ------------------------------------------------------------------
     def bus_guess(self, choice: str) -> Dict[str, Any]:
         clean = str(choice or "").strip().lower()
-        if clean not in ("higher", "lower"):
-            raise ValueError("Choice must be 'higher' or 'lower'.")
+        if clean == "equal":
+            clean = "same"
+        if clean not in ("higher", "lower", "same"):
+            raise ValueError("Choice must be 'higher', 'lower', or 'equal'.")
 
         with self._lock:
             # Case 1: Active standalone mini-game "The Bus" (higher_or_lower)
@@ -1166,13 +1168,11 @@ class GameEngine:
                 players = self._active_players()
                 self._active_minigame.action("guess", {"choice": clean}, players)
                 self._save_state()
-                state_out = self.get_public_state()
-                # emit outside lock below
             elif self.current_round and isinstance(self.current_round.get("bus"), dict):
                 # Case 2: Random Event "GET ON THE BUS!"
                 bus = self.current_round["bus"]
                 if bus.get("status") != "playing":
-                    raise ValueError("Player already escaped The Bus!")
+                    raise ValueError("Player already finished The Bus!")
                 if not self._bus_deck:
                     self._bus_deck = build_standard_deck(shuffle=True)
 
@@ -1185,19 +1185,18 @@ class GameEngine:
 
                 bus["previous_card"] = old_card
                 bus["current_card"] = new_card
-                bus["last_guess"] = clean
+                bus["last_guess"] = "equal" if clean == "same" else clean
                 bus["cards_remaining"] = len(self._bus_deck)
                 bus["last_penalty_sips"] = 0
 
                 now = time.time()
-                if new_val == old_val:
-                    bus["last_outcome"] = "tie"
-                    bus["status_text"] = (
-                        f"{old_card['label']} → {new_card['label']} — EXACT TIE! Safe! "
-                        f"Streak stays {bus['streak']}/{target_n}."
-                    )
-                    bus["trail"] = (bus.get("trail", []) + [new_card])[-6:]
-                elif (clean == "higher" and new_val > old_val) or (clean == "lower" and new_val < old_val):
+                is_correct = (
+                    (clean == "higher" and new_val > old_val)
+                    or (clean == "lower" and new_val < old_val)
+                    or (clean == "same" and new_val == old_val)
+                )
+
+                if is_correct:
                     bus["streak"] = int(bus.get("streak", 0)) + 1
                     bus["trail"] = (bus.get("trail", []) + [new_card])[-6:]
                     if bus["streak"] >= target_n:
@@ -1211,8 +1210,9 @@ class GameEngine:
                             self.next_trigger_at = now + self._compute_next_interval() + 12.0
                     else:
                         bus["last_outcome"] = "correct"
+                        eq_note = " EXACT EQUAL JACKPOT!" if clean == "same" else " NICE!"
                         bus["status_text"] = (
-                            f"{old_card['label']} → {new_card['label']}! NICE! "
+                            f"{old_card['label']} → {new_card['label']}!{eq_note} "
                             f"{bus['streak']}/{target_n} in a row!"
                         )
                 else:
@@ -1221,6 +1221,7 @@ class GameEngine:
                     penalty = bus["wrong_guesses"]
                     max_sips = int(bus.get("max_sips", 30))
                     cur_sips = int(bus.get("sips", 0))
+                    eq_reset_note = " (EQUAL resets the streak!)" if new_val == old_val else ""
                     if cur_sips + penalty >= max_sips:
                         final_pen = max(1, max_sips - cur_sips)
                         bus["last_penalty_sips"] = final_pen
@@ -1245,7 +1246,7 @@ class GameEngine:
                         self._bump_player_drink(bus.get("player_id"), amount=penalty)
                         sip_word = "SIP" if penalty == 1 else "SIPS"
                         bus["status_text"] = (
-                            f"{old_card['label']} → {new_card['label']}! WRONG (#{penalty})! "
+                            f"{old_card['label']} → {new_card['label']}! WRONG (#{penalty}){eq_reset_note}! "
                             f"{p_name} TAKES {penalty} {sip_word} ({bus['sips']}/{max_sips} total) — back to 0/{target_n}!"
                         )
 

@@ -185,8 +185,8 @@ body {
 .btn-grid {
   width: 100%;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  grid-template-columns: 1fr 0.85fr 1fr;
+  gap: 10px;
   margin-top: 2px;
 }
 .guess-btn {
@@ -195,16 +195,16 @@ body {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 20px 12px;
+  padding: 18px 8px;
   border-radius: 18px;
   border: none;
-  font-size: 1.2rem;
+  font-size: 1.05rem;
   font-weight: 950;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   cursor: pointer;
   transition: transform 0.1s ease, opacity 0.2s;
 }
-.guess-btn .arrow { font-size: 1.7rem; line-height: 1; }
+.guess-btn .arrow { font-size: 1.6rem; line-height: 1; }
 .guess-btn:active { transform: scale(0.96); }
 .guess-btn:disabled { opacity: 0.4; cursor: default; }
 
@@ -212,6 +212,11 @@ body {
   background: linear-gradient(135deg, #4ade80, #06b6d4);
   color: #052216;
   box-shadow: 0 10px 28px rgba(74, 222, 128, 0.3);
+}
+.btn-equal {
+  background: linear-gradient(135deg, #c084fc, #ec4899);
+  color: #1c0521;
+  box-shadow: 0 10px 28px rgba(192, 132, 252, 0.3);
 }
 .btn-lower {
   background: linear-gradient(135deg, #fbbf24, #f97316);

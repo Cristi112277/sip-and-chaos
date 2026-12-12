@@ -274,8 +274,8 @@ class HigherOrLowerGame(BaseMiniGame):
             self._init_deck(players if players is not None else self._players)
             return self.get_state()
 
-        if act in ("higher", "lower", "same"):
-            data = {"choice": act}
+        if act in ("higher", "lower", "same", "equal"):
+            data = {"choice": "same" if act == "equal" else act}
             act = "guess"
 
         if act == "guess":
@@ -283,8 +283,10 @@ class HigherOrLowerGame(BaseMiniGame):
             if self.phase != "playing" or self.current_card is None:
                 raise ValueError("This bus ride already ended — start Next Player or Reset!")
             choice = str(data.get("choice", "")).strip().lower()
+            if choice == "equal":
+                choice = "same"
             if choice not in ("higher", "lower", "same"):
-                raise ValueError("Guess choice must be 'higher' or 'lower'.")
+                raise ValueError("Guess choice must be 'higher', 'lower', or 'equal'.")
             if not self._deck:
                 self._deck = build_standard_deck(shuffle=True)
 
@@ -293,67 +295,62 @@ class HigherOrLowerGame(BaseMiniGame):
             self.previous_card = prev
             self.current_card = nxt
             self.cards_played += 1
-            self.last_guess = choice
+            self.last_guess = "equal" if choice == "same" else choice
             self.sips_penalty = 0
             self.sips_to_give = 0
 
             pname = self._player_label()
-            if nxt["value"] == prev["value"] and choice != "same":
-                self.last_outcome = "tie"
-                self.message = (
-                    f"{prev['label']} → {nxt['label']} — EXACT TIE! Safe! "
-                    f"Streak stays {self.streak}/{self.target_streak}."
-                )
-            else:
-                is_correct = (
-                    (choice == "higher" and nxt["value"] > prev["value"])
-                    or (choice == "lower" and nxt["value"] < prev["value"])
-                    or (choice == "same" and nxt["value"] == prev["value"])
-                )
-                if is_correct:
-                    self.streak += 1
-                    if self.streak > self.best_streak:
-                        self.best_streak = self.streak
-                        self.best_streak_holder = pname
+            is_correct = (
+                (choice == "higher" and nxt["value"] > prev["value"])
+                or (choice == "lower" and nxt["value"] < prev["value"])
+                or (choice == "same" and nxt["value"] == prev["value"])
+            )
+            if is_correct:
+                self.streak += 1
+                if self.streak > self.best_streak:
+                    self.best_streak = self.streak
+                    self.best_streak_holder = pname
 
-                    if self.streak >= self.target_streak:
-                        self.phase = "escaped"
-                        self.last_outcome = "escaped"
-                        self.sips_to_give = 3
-                        self.message = (
-                            f"🎉 {pname} HIT {self.target_streak} IN A ROW AND GOT OFF THE BUS! "
-                            f"Hand out 3 sips!"
-                        )
-                    else:
-                        self.last_outcome = "correct"
-                        self.message = (
-                            f"{prev['label']} → {nxt['label']}! NICE! "
-                            f"Streak: {self.streak}/{self.target_streak}!"
-                        )
+                if self.streak >= self.target_streak:
+                    self.phase = "escaped"
+                    self.last_outcome = "escaped"
+                    self.sips_to_give = 3
+                    self.message = (
+                        f"🎉 {pname} HIT {self.target_streak} IN A ROW AND GOT OFF THE BUS! "
+                        f"Hand out 3 sips!"
+                    )
                 else:
-                    self.wrong_guesses += 1
-                    penalty = self.wrong_guesses
-                    if self.total_sips + penalty >= self.max_sips:
-                        penalty = max(1, self.max_sips - self.total_sips)
-                        self.sips_penalty = penalty
-                        self.total_sips = self.max_sips
-                        self.streak = 0
-                        self.phase = "mercy_cap"
-                        self.last_outcome = "mercy_cap"
-                        self.message = (
-                            f"🛑 30-SIP MERCY LIMIT REACHED! {pname} takes {penalty} final sips "
-                            f"({self.max_sips} total) and gets off The Bus!"
-                        )
-                    else:
-                        self.sips_penalty = penalty
-                        self.total_sips += penalty
-                        self.streak = 0
-                        self.last_outcome = "wrong"
-                        sip_word = "sip" if penalty == 1 else "sips"
-                        self.message = (
-                            f"{prev['label']} → {nxt['label']}! WRONG (#{self.wrong_guesses})! "
-                            f"{pname} takes {penalty} {sip_word} ({self.total_sips}/{self.max_sips} total) — back to 0/{self.target_streak}!"
-                        )
+                    self.last_outcome = "correct"
+                    eq_note = " EXACT EQUAL JACKPOT!" if choice == "same" else " NICE!"
+                    self.message = (
+                        f"{prev['label']} → {nxt['label']}!{eq_note} "
+                        f"Streak: {self.streak}/{self.target_streak}!"
+                    )
+            else:
+                self.wrong_guesses += 1
+                penalty = self.wrong_guesses
+                eq_reset_note = " (EQUAL resets the streak!)" if nxt["value"] == prev["value"] else ""
+                if self.total_sips + penalty >= self.max_sips:
+                    penalty = max(1, self.max_sips - self.total_sips)
+                    self.sips_penalty = penalty
+                    self.total_sips = self.max_sips
+                    self.streak = 0
+                    self.phase = "mercy_cap"
+                    self.last_outcome = "mercy_cap"
+                    self.message = (
+                        f"🛑 30-SIP MERCY LIMIT REACHED! {pname} takes {penalty} final sips "
+                        f"({self.max_sips} total) and gets off The Bus!"
+                    )
+                else:
+                    self.sips_penalty = penalty
+                    self.total_sips += penalty
+                    self.streak = 0
+                    self.last_outcome = "wrong"
+                    sip_word = "sip" if penalty == 1 else "sips"
+                    self.message = (
+                        f"{prev['label']} → {nxt['label']}! WRONG (#{self.wrong_guesses}){eq_reset_note}! "
+                        f"{pname} takes {penalty} {sip_word} ({self.total_sips}/{self.max_sips} total) — back to 0/{self.target_streak}!"
+                    )
 
             self.history.insert(
                 0,

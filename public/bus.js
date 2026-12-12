@@ -10,6 +10,7 @@
   const busFeedback = document.getElementById('bus-feedback');
   const busButtons = document.getElementById('bus-buttons');
   const btnHigher = document.getElementById('btn-higher');
+  const btnEqual = document.getElementById('btn-equal');
   const btnLower = document.getElementById('btn-lower');
   const busSips = document.getElementById('bus-sips');
   const busNextMiss = document.getElementById('bus-next-miss');
@@ -135,6 +136,7 @@
     else if (bus.last_outcome === 'wrong' || bus.last_outcome === 'mercy_cap') busFeedback.classList.add('bad');
 
     btnHigher.disabled = !isPlaying || busy;
+    if (btnEqual) btnEqual.disabled = !isPlaying || busy;
     btnLower.disabled = !isPlaying || busy;
     busButtons.classList.toggle('hidden', !isPlaying);
 
@@ -147,6 +149,7 @@
     if (busy) return;
     busy = true;
     btnHigher.disabled = true;
+    if (btnEqual) btnEqual.disabled = true;
     btnLower.disabled = true;
     try {
       const res = await fetch('/api/bus/guess', {
@@ -172,6 +175,7 @@
   }
 
   btnHigher.addEventListener('click', () => sendGuess('higher'));
+  if (btnEqual) btnEqual.addEventListener('click', () => sendGuess('equal'));
   btnLower.addEventListener('click', () => sendGuess('lower'));
 
   function tick() {

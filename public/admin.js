@@ -826,6 +826,7 @@
         const ACTION_BTNS = {
           higher_or_lower: [
             { label: '▲ Higher', action: 'guess', payload: { choice: 'higher' }, cls: 'btn-success btn-lg' },
+            { label: '= Equal', action: 'guess', payload: { choice: 'equal' }, cls: 'btn-accent btn-lg' },
             { label: '▼ Lower', action: 'guess', payload: { choice: 'lower' }, cls: 'btn-warning btn-lg' },
             { label: '➡ Next Player on Bus', action: 'next_turn', payload: {}, cls: 'btn-primary' },
             { label: '🔄 Reset Bus', action: 'reset', payload: {}, cls: 'btn-ghost' },
