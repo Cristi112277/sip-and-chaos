@@ -1197,24 +1197,39 @@ class GameEngine:
                 )
 
                 if is_correct:
-                    bus["streak"] = int(bus.get("streak", 0)) + 1
-                    bus["trail"] = (bus.get("trail", []) + [new_card])[-6:]
-                    if bus["streak"] >= target_n:
+                    if clean == "same":
+                        bus["streak"] = target_n
+                        bus["trail"] = (bus.get("trail", []) + [new_card])[-6:]
                         bus["status"] = "escaped"
                         bus["last_outcome"] = "escaped"
                         bus["status_text"] = (
-                            f"🎉 {p_name} HIT {target_n} IN A ROW AND GOT OFF THE BUS! Hand out 3 sips!"
+                            f"🚨 JACKPOT! {p_name} CALLED EQUAL ({old_card['label']} → {new_card['label']}) "
+                            f"— INSTANT ESCAPE! EVERYBODY ELSE DRINKS!"
                         )
+                        for ap in self._active_players():
+                            if ap["id"] != bus.get("player_id"):
+                                ap["drinks"] = int(ap.get("drinks", 0)) + 1
                         self.current_round["display_until"] = now + 12.0
                         if self.status == "running":
                             self.next_trigger_at = now + self._compute_next_interval() + 12.0
                     else:
-                        bus["last_outcome"] = "correct"
-                        eq_note = " EXACT EQUAL JACKPOT!" if clean == "same" else " NICE!"
-                        bus["status_text"] = (
-                            f"{old_card['label']} → {new_card['label']}!{eq_note} "
-                            f"{bus['streak']}/{target_n} in a row!"
-                        )
+                        bus["streak"] = int(bus.get("streak", 0)) + 1
+                        bus["trail"] = (bus.get("trail", []) + [new_card])[-6:]
+                        if bus["streak"] >= target_n:
+                            bus["status"] = "escaped"
+                            bus["last_outcome"] = "escaped"
+                            bus["status_text"] = (
+                                f"🎉 {p_name} HIT {target_n} IN A ROW AND GOT OFF THE BUS! Hand out 3 sips!"
+                            )
+                            self.current_round["display_until"] = now + 12.0
+                            if self.status == "running":
+                                self.next_trigger_at = now + self._compute_next_interval() + 12.0
+                        else:
+                            bus["last_outcome"] = "correct"
+                            bus["status_text"] = (
+                                f"{old_card['label']} → {new_card['label']}! NICE! "
+                                f"{bus['streak']}/{target_n} in a row!"
+                            )
                 else:
                     bus["streak"] = 0
                     bus["wrong_guesses"] = int(bus.get("wrong_guesses", 0)) + 1

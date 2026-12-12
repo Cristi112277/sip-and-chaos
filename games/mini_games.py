@@ -306,26 +306,38 @@ class HigherOrLowerGame(BaseMiniGame):
                 or (choice == "same" and nxt["value"] == prev["value"])
             )
             if is_correct:
-                self.streak += 1
-                if self.streak > self.best_streak:
-                    self.best_streak = self.streak
-                    self.best_streak_holder = pname
-
-                if self.streak >= self.target_streak:
+                if choice == "same":
+                    self.streak = self.target_streak
+                    if self.streak > self.best_streak:
+                        self.best_streak = self.streak
+                        self.best_streak_holder = pname
                     self.phase = "escaped"
                     self.last_outcome = "escaped"
-                    self.sips_to_give = 3
+                    self.sips_to_give = 0
                     self.message = (
-                        f"🎉 {pname} HIT {self.target_streak} IN A ROW AND GOT OFF THE BUS! "
-                        f"Hand out 3 sips!"
+                        f"🚨 JACKPOT! {pname} CALLED EQUAL ({prev['label']} → {nxt['label']}) "
+                        f"— INSTANT ESCAPE! EVERYBODY ELSE DRINKS!"
                     )
                 else:
-                    self.last_outcome = "correct"
-                    eq_note = " EXACT EQUAL JACKPOT!" if choice == "same" else " NICE!"
-                    self.message = (
-                        f"{prev['label']} → {nxt['label']}!{eq_note} "
-                        f"Streak: {self.streak}/{self.target_streak}!"
-                    )
+                    self.streak += 1
+                    if self.streak > self.best_streak:
+                        self.best_streak = self.streak
+                        self.best_streak_holder = pname
+
+                    if self.streak >= self.target_streak:
+                        self.phase = "escaped"
+                        self.last_outcome = "escaped"
+                        self.sips_to_give = 3
+                        self.message = (
+                            f"🎉 {pname} HIT {self.target_streak} IN A ROW AND GOT OFF THE BUS! "
+                            f"Hand out 3 sips!"
+                        )
+                    else:
+                        self.last_outcome = "correct"
+                        self.message = (
+                            f"{prev['label']} → {nxt['label']}! NICE! "
+                            f"Streak: {self.streak}/{self.target_streak}!"
+                        )
             else:
                 self.wrong_guesses += 1
                 penalty = self.wrong_guesses
