@@ -1,5 +1,6 @@
 # Runtime data & host credentials (never commit!)
 data/
+bin/
 
 # Python artifacts
 __pycache__/

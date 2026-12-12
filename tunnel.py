@@ -1,18 +1,27 @@
-"""One-click public HTTPS tunnel manager (zero-install via built-in OpenSSH -> localhost.run)."""
+"""One-click free public HTTPS tunnel manager via Cloudflare Quick Tunnel (cloudflared).
+
+Zero account, zero email prompt, zero interstitial page, and zero UAC needed:
+if cloudflared is not installed system-wide, it auto-downloads the official
+standalone binary into ./bin/cloudflared.exe on first use.
+"""
 import os
 import re
 import shutil
 import subprocess
 import threading
-import time
+import urllib.request
 from typing import Callable, Dict, Optional
 
 
-LHR_URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.(?:lhr\.life|localhost\.run)")
 CF_URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+CF_WIN_EXE_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+LOCAL_BIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin")
+LOCAL_CF_EXE = os.path.join(LOCAL_BIN_DIR, "cloudflared.exe")
 
 
 def find_cloudflared() -> Optional[str]:
+    if os.path.isfile(LOCAL_CF_EXE):
+        return LOCAL_CF_EXE
     found = shutil.which("cloudflared")
     if found:
         return found
@@ -20,12 +29,27 @@ def find_cloudflared() -> Optional[str]:
         r"C:\Program Files (x86)\cloudflared\cloudflared.exe",
         r"C:\Program Files\cloudflared\cloudflared.exe",
         os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Links", "cloudflared.exe"),
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin", "cloudflared.exe"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "cloudflared", "cloudflared.exe"),
     ]
     for path in candidates:
         if path and os.path.isfile(path):
             return path
     return None
+
+
+def ensure_cloudflared() -> str:
+    existing = find_cloudflared()
+    if existing:
+        return existing
+    os.makedirs(LOCAL_BIN_DIR, exist_ok=True)
+    tmp_exe = LOCAL_CF_EXE + ".download"
+    print("[Tunnel] Downloading official Cloudflare Quick Tunnel binary (one-time, no install needed)...", flush=True)
+    req = urllib.request.Request(CF_WIN_EXE_URL, headers={"User-Agent": "SipAndChaos/1.0"})
+    with urllib.request.urlopen(req, timeout=45) as resp, open(tmp_exe, "wb") as out:
+        shutil.copyfileobj(resp, out)
+    os.replace(tmp_exe, LOCAL_CF_EXE)
+    print(f"[Tunnel] Downloaded cloudflared to {LOCAL_CF_EXE}", flush=True)
+    return LOCAL_CF_EXE
 
 
 class TunnelManager:
@@ -77,7 +101,7 @@ class TunnelManager:
     def start(self, local_port: int, provider: str = "auto", auto: bool = False) -> Dict[str, Optional[str]]:
         old_proc = None
         with self._lock:
-            # If already connected or starting (e.g. host started it manually), reuse it
+            # If already connected or starting, reuse it
             if auto and (self._manual_url or self._status in ("starting", "connected")):
                 return self.get_status()
 
@@ -87,79 +111,64 @@ class TunnelManager:
             self._url = None
             self._error = None
             self._auto_managed = bool(auto)
-
-            cf_bin = find_cloudflared()
-            chosen = provider
-            if chosen == "auto":
-                if cf_bin:
-                    chosen = "cloudflared"
-                elif shutil.which("ssh"):
-                    chosen = "localhost.run"
-                else:
-                    self._status = "error"
-                    self._error = "Neither 'cloudflared' nor 'ssh' found on this machine."
-                    self._emit()
-                    return self.get_status()
-
-            if chosen == "cloudflared":
-                if not cf_bin:
-                    self._status = "error"
-                    self._error = "cloudflared is not installed."
-                    self._emit()
-                    return self.get_status()
-                cmd = [cf_bin, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{local_port}"]
-                url_re = CF_URL_RE
-            else:
-                chosen = "localhost.run"
-                cmd = [
-                    "ssh",
-                    "-o",
-                    "StrictHostKeyChecking=no",
-                    "-o",
-                    "UserKnownHostsFile=NUL",
-                    "-o",
-                    "ServerAliveInterval=30",
-                    "-o",
-                    "ExitOnForwardFailure=yes",
-                    "-T",
-                    "-R",
-                    f"80:127.0.0.1:{local_port}",
-                    "nokey@localhost.run",
-                ]
-                url_re = LHR_URL_RE
-
-            self._provider = chosen
+            self._provider = "cloudflared"
             self._status = "starting"
-
-            try:
-                creationflags = 0
-                if hasattr(subprocess, "CREATE_NO_WINDOW"):
-                    creationflags = subprocess.CREATE_NO_WINDOW
-                proc = subprocess.Popen(
-                    cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    stdin=subprocess.DEVNULL,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    bufsize=1,
-                    creationflags=creationflags,
-                )
-                self._proc = proc
-            except Exception as exc:
-                self._status = "error"
-                self._error = f"Failed to launch {chosen}: {exc}"
-                self._emit()
-                return self.get_status()
-
-            t = threading.Thread(target=self._watch_output, args=(proc, url_re), daemon=True)
-            t.start()
 
         if old_proc is not None:
             threading.Thread(target=self._terminate_proc, args=(old_proc,), daemon=True).start()
+
         self._emit()
+        # Launch (and download if needed) on a background thread so HTTP calls never block
+        threading.Thread(
+            target=self._launch_cloudflared,
+            args=(local_port,),
+            daemon=True,
+        ).start()
         return self.get_status()
+
+    def _launch_cloudflared(self, local_port: int) -> None:
+        try:
+            cf_bin = ensure_cloudflared()
+        except Exception as exc:
+            with self._lock:
+                if self._status == "starting":
+                    self._status = "error"
+                    self._error = f"Could not download cloudflared: {exc}"
+            self._emit()
+            return
+
+        cmd = [cf_bin, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{local_port}"]
+        try:
+            creationflags = 0
+            if hasattr(subprocess, "CREATE_NO_WINDOW"):
+                creationflags = subprocess.CREATE_NO_WINDOW
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                creationflags=creationflags,
+            )
+        except Exception as exc:
+            with self._lock:
+                if self._status == "starting":
+                    self._status = "error"
+                    self._error = f"Failed to launch cloudflared: {exc}"
+            self._emit()
+            return
+
+        with self._lock:
+            # If tunnel was stopped while cloudflared was downloading, kill immediately
+            if self._status == "off":
+                threading.Thread(target=self._terminate_proc, args=(proc,), daemon=True).start()
+                return
+            self._proc = proc
+
+        self._watch_output(proc, CF_URL_RE)
 
     def _watch_output(self, proc: subprocess.Popen, url_re: re.Pattern) -> None:
         assert proc.stdout is not None
@@ -180,7 +189,7 @@ class TunnelManager:
                             self._url = found_url
                             self._status = "connected"
                             self._error = None
-                    print(f"[Tunnel] Public Voting URL active: {found_url}/vote")
+                    print(f"[Tunnel] Public 4G/5G URL active: {found_url}/vote", flush=True)
                     if became_connected and self._on_connected:
                         try:
                             self._on_connected(found_url)
@@ -242,6 +251,6 @@ class TunnelManager:
             self._proc = None
         if old_proc is not None:
             threading.Thread(target=self._terminate_proc, args=(old_proc,), daemon=True).start()
-        print("[Tunnel] Vote event finished — closed public 4G/5G tunnel.")
+        print("[Tunnel] Event finished - closed public 4G/5G tunnel.", flush=True)
         self._emit()
         return self.get_status()

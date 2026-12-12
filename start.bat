@@ -42,8 +42,9 @@ if "%PY_CMD%"=="" (
     echo [OK] Python found.
 )
 
-REM 2. Check cloudflared (for free, zero-email 4G/5G QR links on Voting & The Bus)
+REM 2. Check cloudflared (free, zero-email 4G/5G QR links, no admin/UAC needed)
 set "CF_FOUND="
+if exist "%~dp0bin\cloudflared.exe" set "CF_FOUND=1"
 where cloudflared >nul 2>&1
 if %ERRORLEVEL% EQU 0 set "CF_FOUND=1"
 if exist "C:\Program Files (x86)\cloudflared\cloudflared.exe" set "CF_FOUND=1"
@@ -51,13 +52,13 @@ if exist "C:\Program Files\cloudflared\cloudflared.exe" set "CF_FOUND=1"
 if exist "%LOCALAPPDATA%\Microsoft\WinGet\Links\cloudflared.exe" set "CF_FOUND=1"
 
 if "%CF_FOUND%"=="" (
-    echo [Setup] cloudflared not found. Installing Cloudflare Quick Tunnel for 4G/5G QR voting...
-    where winget >nul 2>&1
-    if %ERRORLEVEL% EQU 0 (
-        winget install --id Cloudflare.cloudflared -e --accept-source-agreements --accept-package-agreements --silent
-        echo [OK] cloudflared installed!
+    echo [Setup] Downloading standalone cloudflared into bin\cloudflared.exe ...
+    if not exist "%~dp0bin" mkdir "%~dp0bin"
+    curl -L -s -o "%~dp0bin\cloudflared.exe" "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+    if exist "%~dp0bin\cloudflared.exe" (
+        echo [OK] cloudflared downloaded - 4G/5G QR links ready.
     ) else (
-        echo [Warn] winget not found - falling back to local Wi-Fi / SSH tunnel.
+        echo [Warn] Could not pre-download cloudflared - server will retry automatically when needed.
     )
 ) else (
     echo [OK] cloudflared found - 4G/5G QR links ready.
