@@ -60,7 +60,7 @@ if "%CF_FOUND%"=="" (
         echo [Warn] winget not found - falling back to SSH tunnel.
     )
 ) else (
-    echo [OK] cloudflared found (4G/5G QR links ready).
+    echo [OK] cloudflared found - 4G/5G QR links ready.
 )
 
 echo.
