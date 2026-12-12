@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/display.css" />
 </head>
 <body class="theme-idle">
+  <div id="alert-flash" class="alert-flash" aria-hidden="true"></div>
   <canvas id="confetti-canvas" aria-hidden="true"></canvas>
 
   <div class="bg-orb orb-1" aria-hidden="true"></div>
@@ -81,6 +82,11 @@
             <div class="action-bar-fill" id="action-bar-fill"></div>
           </div>
         </div>
+
+        <!-- Club Equalizer Bars (shown on Music events) -->
+        <div id="music-eq" class="eq-bars hidden" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
       </section>
 
       <!-- Waiting Screen (between events / after finishing an event) -->
@@ -88,16 +94,20 @@
         <div class="radar-wrap" aria-hidden="true">
           <div class="radar-ring ring-1"></div>
           <div class="radar-ring ring-2"></div>
-          <div class="radar-core">⏳</div>
+          <div class="radar-core">🎵</div>
         </div>
 
-        <div class="waiting-eyebrow" id="waiting-eyebrow">STAND BY</div>
-        <h1 class="waiting-title" id="waiting-title">WAITING FOR THE NEXT ONE...</h1>
+        <div class="waiting-eyebrow" id="waiting-eyebrow">KEEP VIBING</div>
+        <h1 class="waiting-title" id="waiting-title">ENJOY THE MUSIC — NEXT UP IN</h1>
 
         <div id="waiting-timer-big" class="waiting-timer-big">03:00</div>
         <p id="waiting-surprise-text" class="waiting-surprise-text hidden">
-          Surprise mode is ON — stay sharp, it could hit any second!
+          Surprise mode is ON — keep dancing, it could flash any second!
         </p>
+
+        <div class="eq-bars eq-subtle" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
 
         <div id="waiting-last-round" class="waiting-last-round hidden">
           <span class="last-round-label">LAST UP</span>

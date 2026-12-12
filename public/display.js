@@ -167,6 +167,8 @@
   const actionPhaseLabel = document.getElementById('action-phase-label');
   const actionCountdownNum = document.getElementById('action-countdown-num');
   const actionBarFill = document.getElementById('action-bar-fill');
+  const musicEq = document.getElementById('music-eq');
+  const alertFlash = document.getElementById('alert-flash');
 
   const leaderboardStrip = document.getElementById('leaderboard-strip');
   const countdownWrap = document.getElementById('countdown-wrap');
@@ -246,10 +248,10 @@
       waitingTitle.textContent = 'GAME ON HOLD';
     } else if (!state.current_round) {
       waitingEyebrow.textContent = 'GAME STARTED';
-      waitingTitle.textContent = 'GET YOUR DRINKS READY...';
+      waitingTitle.textContent = 'TURN UP THE MUSIC — FIRST CALLOUT SOON';
     } else {
       waitingEyebrow.textContent = `ROUND #${state.round_counter} COMPLETE`;
-      waitingTitle.textContent = 'WAITING FOR THE NEXT ONE...';
+      waitingTitle.textContent = 'ENJOY THE MUSIC — NEXT UP IN';
     }
 
     const showCountdown = state.settings?.show_countdown !== false;
@@ -283,12 +285,20 @@
 
   const CATEGORY_LABELS = {
     solo: 'SOLO DRINK',
+    music: 'MUSIC EVENT',
     action: 'ACTION CHALLENGE',
     social: 'GROUP EVENT',
     duel: 'HEAD-TO-HEAD',
     curse: 'ACTIVE CURSE',
     chaos: 'CHAOS EVENT',
   };
+
+  function triggerRoomFlash() {
+    if (!alertFlash) return;
+    alertFlash.classList.remove('flash-go');
+    void alertFlash.offsetWidth;
+    alertFlash.classList.add('flash-go');
+  }
 
   function setTheme(category) {
     document.body.className = `theme-${category || 'idle'}`;
@@ -378,8 +388,11 @@
       roundSubtitle.textContent = r.subtitle || r.title || '';
       roundHeadline.textContent = r.headline || '';
       roundMessage.textContent = r.message || '';
+      if (musicEq) {
+        musicEq.classList.toggle('hidden', r.category !== 'music');
+      }
 
-      // Trigger reveal animation, confetti & sound only when a new round lands
+      // Trigger reveal animation, room flash, confetti & sound only when a new round lands
       if (r.id !== lastRoundId) {
         lastRoundId = r.id;
         lastBeepSecond = null;
@@ -388,6 +401,7 @@
         void viewRound.offsetWidth;
         viewRound.classList.add('pop-in');
 
+        triggerRoomFlash();
         burstConfetti(r.type === 'event');
         if (r.type === 'event') {
           playEventFanfare();
