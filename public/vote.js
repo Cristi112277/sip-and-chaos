@@ -215,49 +215,36 @@
   }
   requestAnimationFrame(tick);
 
-  // SSE with resilient cellular fallback polling
-  let sseConnected = false;
-  let sse = null;
-  function closeSSE() {
-    if (sse) {
-      sse.close();
-      sse = null;
+  // Lightweight versioned polling (0 persistent sockets — rock-solid on 4G/5G & multi-tab Chrome)
+  let lastStateVersion = null;
+  let pollInFlight = false;
+
+  async function fetchState(force = false) {
+    if (pollInFlight) return;
+    pollInFlight = true;
+    try {
+      const q = !force && lastStateVersion !== null ? `?since=${lastStateVersion}` : '';
+      const res = await fetch(`/api/state${q}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      connDot.classList.add('ok');
+      if (data.unchanged) {
+        if (typeof data.server_time === 'number') {
+          serverOffsetSec = data.server_time - Date.now() / 1000;
+        }
+        return;
+      }
+      if (typeof data.state_version === 'number') {
+        lastStateVersion = data.state_version;
+      }
+      renderState(data);
+    } catch (_) {
+      connDot.classList.remove('ok');
+    } finally {
+      pollInFlight = false;
     }
   }
-  window.addEventListener('beforeunload', closeSSE);
-  window.addEventListener('pagehide', closeSSE);
 
-  function connectSSE() {
-    closeSSE();
-    sse = new EventSource('/api/stream');
-    sse.addEventListener('open', () => {
-      sseConnected = true;
-      connDot.classList.add('ok');
-    });
-    sse.addEventListener('state', (ev) => {
-      try { renderState(JSON.parse(ev.data)); } catch (_) {}
-    });
-    sse.addEventListener('error', () => {
-      sseConnected = false;
-      connDot.classList.remove('ok');
-      closeSSE();
-      setTimeout(connectSSE, 2500);
-    });
-  }
-
-  async function fetchState() {
-    try {
-      const res = await fetch('/api/state', { cache: 'no-store' });
-      if (res.ok) {
-        connDot.classList.add('ok');
-        renderState(await res.json());
-      }
-    } catch (_) {}
-  }
-
-  fetchState();
-  window.addEventListener('load', () => setTimeout(connectSSE, 100));
-  setInterval(() => {
-    if (!sseConnected) fetchState();
-  }, 3000);
+  fetchState(true);
+  setInterval(() => fetchState(false), 1000);
 })();

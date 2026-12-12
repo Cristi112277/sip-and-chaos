@@ -657,47 +657,53 @@
   requestAnimationFrame(tickTimers);
 
   // ------------------------------------------------------------------
-  // Live SSE Connection with Auto-Reconnect
+  // Live Sync via BroadcastChannel + Lightweight Versioned Polling
+  // (Uses 0 persistent HTTP sockets so Chrome never hits the 6-tab cap!)
   // ------------------------------------------------------------------
-  let sse = null;
-  function closeSSE() {
-    if (sse) {
-      sse.close();
-      sse = null;
+  let lastStateVersion = null;
+  let pollInFlight = false;
+  const syncChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('sip_chaos_sync') : null;
+
+  if (syncChannel) {
+    syncChannel.onmessage = (ev) => {
+      if (ev.data && ev.data.type === 'state' && ev.data.state) {
+        if (typeof ev.data.state.state_version === 'number') {
+          lastStateVersion = ev.data.state.state_version;
+        }
+        liveDot.classList.add('connected');
+        renderState(ev.data.state);
+      } else if (ev.data && ev.data.type === 'refresh') {
+        pollState(true);
+      }
+    };
+  }
+
+  async function pollState(force = false) {
+    if (pollInFlight) return;
+    pollInFlight = true;
+    try {
+      const q = !force && lastStateVersion !== null ? `?since=${lastStateVersion}` : '';
+      const res = await fetch(`/api/state${q}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      liveDot.classList.add('connected');
+      if (data.unchanged) {
+        if (typeof data.server_time === 'number') {
+          serverOffsetSec = data.server_time - Date.now() / 1000;
+        }
+        return;
+      }
+      if (typeof data.state_version === 'number') {
+        lastStateVersion = data.state_version;
+      }
+      renderState(data);
+    } catch (_) {
+      liveDot.classList.remove('connected');
+    } finally {
+      pollInFlight = false;
     }
   }
-  window.addEventListener('beforeunload', closeSSE);
-  window.addEventListener('pagehide', closeSSE);
 
-  function connectSSE() {
-    closeSSE();
-    sse = new EventSource('/api/stream');
-    sse.addEventListener('open', () => {
-      liveDot.classList.add('connected');
-    });
-    sse.addEventListener('state', (ev) => {
-      try {
-        const state = JSON.parse(ev.data);
-        renderState(state);
-      } catch (err) {
-        console.error('Failed to parse SSE state:', err);
-      }
-    });
-    sse.addEventListener('error', () => {
-      liveDot.classList.remove('connected');
-      closeSSE();
-      setTimeout(connectSSE, 2000);
-    });
-  }
-
-  // Initial fetch + deferred SSE (prevents browser load spinner hang)
-  fetch('/api/state')
-    .then((r) => r.json())
-    .then(renderState)
-    .catch(() => {});
-  if (document.readyState === 'complete') {
-    setTimeout(connectSSE, 100);
-  } else {
-    window.addEventListener('load', () => setTimeout(connectSSE, 100));
-  }
+  pollState(true);
+  setInterval(() => pollState(false), 750);
 })();

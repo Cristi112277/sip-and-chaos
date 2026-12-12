@@ -25,9 +25,28 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PUBLIC_DIR = os.path.join(BASE_DIR, "public")
 AUTH_FILE = os.path.join(DATA_DIR, "auth.json")
 SESSIONS_FILE = os.path.join(DATA_DIR, "sessions.json")
+LOG_FILE = os.path.join(DATA_DIR, "server.log")
 SESSION_COOKIE = "dg_session"
 VOTER_COOKIE = "dg_voter"
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 days
+
+_log_lock = threading.Lock()
+
+
+def server_log(msg: str) -> None:
+    ts = time.strftime("%H:%M:%S")
+    line = f"[{ts}] {msg}"
+    with _log_lock:
+        try:
+            print(line, flush=True)
+        except Exception:
+            pass
+        try:
+            os.makedirs(DATA_DIR, exist_ok=True)
+            with open(LOG_FILE, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except Exception:
+            pass
 
 
 class AuthManager:
@@ -190,6 +209,20 @@ class SSEBroker:
 broker = SSEBroker()
 auth = AuthManager()
 SERVER_PORT = 8080
+_state_version_lock = threading.Lock()
+STATE_VERSION = 1
+
+
+def bump_state_version() -> int:
+    global STATE_VERSION
+    with _state_version_lock:
+        STATE_VERSION += 1
+        return STATE_VERSION
+
+
+def get_state_version() -> int:
+    with _state_version_lock:
+        return STATE_VERSION
 
 
 def get_local_ip() -> str:
@@ -217,23 +250,27 @@ def build_full_state() -> Dict[str, Any]:
     state["lan_url"] = lan_base
     state["vote_url"] = vote_url
     state["is_public_vote_url"] = bool(public_base)
+    state["state_version"] = get_state_version()
     return state
 
 
 def broadcast_state(_: Any = None) -> None:
+    bump_state_version()
     broker.publish("state", build_full_state())
 
 
-def _on_tunnel_connected(_url: str) -> None:
+def _on_tunnel_connected(url: str) -> None:
+    server_log(f"TUNNEL CONNECTED -> {url}/vote")
     engine.extend_active_vote_on_tunnel_ready()
 
 
 def _on_vote_started() -> None:
-    print("[Tunnel] Voting event started — auto-opening 4G/5G public link...")
+    server_log("VOTE STARTED -> auto-opening 4G/5G public link...")
     tunnel.start(SERVER_PORT, provider="auto", auto=True)
 
 
 def _on_vote_ended() -> None:
+    server_log("VOTE ENDED -> stopping auto 4G/5G tunnel")
     tunnel.stop_if_auto()
 
 
@@ -251,13 +288,12 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
     def handle(self) -> None:
         try:
             super().handle()
-        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError):
-            pass
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError) as exc:
+            server_log(f"SOCKET CLOSED ({self.client_address[0]}): {type(exc).__name__}")
 
     def log_message(self, format: str, *args: Any) -> None:
-        # Keep console clean; only log errors or important requests
-        if args and len(args) >= 2 and str(args[1]).startswith(("4", "5")):
-            super().log_message(format, *args)
+        msg = format % args if args else format
+        server_log(f"HTTP {self.client_address[0]} {msg}")
 
     # ------------------------------------------------------------------
     # Helpers
@@ -367,6 +403,12 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/state":
+            qs = parse_qs(urlparse(self.path).query)
+            since = (qs.get("since") or [None])[0]
+            cur_ver = get_state_version()
+            if since is not None and since == str(cur_ver):
+                self._send_json({"unchanged": True, "state_version": cur_ver, "server_time": time.time()})
+                return
             self._send_json(build_full_state())
             return
 
@@ -419,6 +461,7 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
 
+        server_log(f"SSE OPEN from {self.client_address[0]} (active={len(broker._subscribers) + 1})")
         q = broker.subscribe()
         try:
             # Push initial snapshot immediately
@@ -440,6 +483,7 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
             pass
         finally:
             broker.unsubscribe(q)
+            server_log(f"SSE CLOSED from {self.client_address[0]} (active={len(broker._subscribers)})")
 
     # ------------------------------------------------------------------
     # POST Routes
@@ -614,7 +658,7 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
         except KeyError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
         except Exception as exc:
-            traceback.print_exc()
+            server_log(f"ERROR 500 on POST {path}: {traceback.format_exc()}")
             self._send_json({"error": f"Server error: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
     # ------------------------------------------------------------------
@@ -660,7 +704,7 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
         except KeyError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
         except Exception as exc:
-            traceback.print_exc()
+            server_log(f"ERROR 500 on POST {path}: {traceback.format_exc()}")
             self._send_json({"error": f"Server error: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
     # ------------------------------------------------------------------
@@ -689,7 +733,7 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
         except KeyError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
         except Exception as exc:
-            traceback.print_exc()
+            server_log(f"ERROR 500 on POST {path}: {traceback.format_exc()}")
             self._send_json({"error": f"Server error: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
 

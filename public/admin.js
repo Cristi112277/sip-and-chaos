@@ -30,6 +30,19 @@
     if (!res.ok) {
       throw new Error(data.error || `Request failed (${res.status})`);
     }
+    // If mutation returned updated state, apply immediately and push to TV tabs in <1ms
+    if (opts.method && opts.method !== 'GET') {
+      const nextState = data.state || (data.status && data.settings ? data : null);
+      if (nextState) {
+        if (typeof nextState.state_version === 'number') {
+          lastStateVersion = nextState.state_version;
+        }
+        renderState(nextState);
+        notifyOtherTabs(nextState);
+      } else {
+        notifyOtherTabs(null);
+      }
+    }
     return data;
   }
 
@@ -109,18 +122,60 @@
   const credsForm = document.getElementById('creds-form');
 
   // ------------------------------------------------------------------
-  // State & SSE
+  // State & Zero-Socket Sync (BroadcastChannel + Versioned Polling)
   // ------------------------------------------------------------------
   let currentState = null;
   let serverOffsetSec = 0;
-  let sse = null;
+  let lastStateVersion = null;
+  let pollTimer = null;
+  let pollInFlight = false;
   let settingsInitialized = false;
+  const syncChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('sip_chaos_sync') : null;
+
+  function notifyOtherTabs(stateObj) {
+    if (!syncChannel) return;
+    try {
+      if (stateObj && typeof stateObj === 'object' && stateObj.status) {
+        syncChannel.postMessage({ type: 'state', state: stateObj });
+      } else {
+        syncChannel.postMessage({ type: 'refresh' });
+      }
+    } catch (_) {}
+  }
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  async function pollState(force = false) {
+    if (pollInFlight || dashboardView.classList.contains('hidden')) return;
+    pollInFlight = true;
+    try {
+      const q = !force && lastStateVersion !== null ? `?since=${lastStateVersion}` : '';
+      const res = await fetch(`/api/state${q}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.unchanged) {
+        if (typeof data.server_time === 'number') {
+          serverOffsetSec = data.server_time - Date.now() / 1000;
+        }
+        return;
+      }
+      if (typeof data.state_version === 'number') {
+        lastStateVersion = data.state_version;
+      }
+      renderState(data);
+    } catch (_) {
+    } finally {
+      pollInFlight = false;
+    }
+  }
 
   function showLogin() {
-    if (sse) {
-      sse.close();
-      sse = null;
-    }
+    stopPolling();
     dashboardView.classList.add('hidden');
     loginView.classList.remove('hidden');
     document.getElementById('login-username').focus();
@@ -129,35 +184,8 @@
   function showDashboard() {
     loginView.classList.add('hidden');
     dashboardView.classList.remove('hidden');
-    // Defer SSE slightly so page load spinner finishes cleanly first
-    setTimeout(() => {
-      if (!dashboardView.classList.contains('hidden')) connectSSE();
-    }, 150);
-  }
-
-  function closeSSE() {
-    if (sse) {
-      sse.close();
-      sse = null;
-    }
-  }
-  window.addEventListener('beforeunload', closeSSE);
-  window.addEventListener('pagehide', closeSSE);
-
-  function connectSSE() {
-    closeSSE();
-    sse = new EventSource('/api/stream');
-    sse.addEventListener('state', (ev) => {
-      try {
-        renderState(JSON.parse(ev.data));
-      } catch (e) {}
-    });
-    sse.addEventListener('error', () => {
-      closeSSE();
-      setTimeout(() => {
-        if (!dashboardView.classList.contains('hidden')) connectSSE();
-      }, 2500);
-    });
+    stopPolling();
+    pollTimer = setInterval(() => pollState(false), 900);
   }
 
   // ------------------------------------------------------------------
