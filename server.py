@@ -191,6 +191,12 @@ engine = GameEngine(on_change=broadcast_state)
 class DrinkingGameHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def handle(self) -> None:
+        try:
+            super().handle()
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError):
+            pass
+
     def log_message(self, format: str, *args: Any) -> None:
         # Keep console clean; only log errors or important requests
         if args and len(args) >= 2 and str(args[1]).startswith(("4", "5")):
@@ -559,6 +565,17 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
             self._send_json({"error": f"Server error: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
+class QuietThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        import sys
+        _, exc, _ = sys.exc_info()
+        if isinstance(exc, (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def main() -> None:
     global SERVER_PORT
     parser = argparse.ArgumentParser(description="Sip & Chaos Drinking Game Server")
@@ -568,8 +585,7 @@ def main() -> None:
     args = parser.parse_args()
     SERVER_PORT = args.port
 
-    ThreadingHTTPServer.allow_reuse_address = True
-    server = ThreadingHTTPServer((args.host, args.port), DrinkingGameHandler)
+    server = QuietThreadingHTTPServer((args.host, args.port), DrinkingGameHandler)
     lan_ip = get_local_ip()
 
     print("=" * 60)
