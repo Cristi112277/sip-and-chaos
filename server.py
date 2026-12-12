@@ -23,8 +23,9 @@ from tunnel import TunnelManager
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PUBLIC_DIR = os.path.join(BASE_DIR, "public")
 AUTH_FILE = os.path.join(DATA_DIR, "auth.json")
+SESSIONS_FILE = os.path.join(DATA_DIR, "sessions.json")
 SESSION_COOKIE = "dg_session"
-SESSION_TTL_SECONDS = 60 * 60 * 24  # 24 hours
+SESSION_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 days
 
 
 class AuthManager:
@@ -35,6 +36,36 @@ class AuthManager:
         self._salt = ""
         self._password_hash = ""
         self._load_or_init()
+        self._load_sessions()
+
+    def _load_sessions(self) -> None:
+        if not os.path.exists(SESSIONS_FILE):
+            return
+        try:
+            with open(SESSIONS_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            now = time.time()
+            if isinstance(raw, dict):
+                for tok, val in raw.items():
+                    if (
+                        isinstance(val, list)
+                        and len(val) == 2
+                        and isinstance(val[0], str)
+                        and float(val[1]) > now
+                    ):
+                        self._sessions[str(tok)] = (val[0], float(val[1]))
+        except Exception as exc:
+            print(f"[Auth] Warning: could not load sessions.json ({exc}).")
+
+    def _save_sessions(self) -> None:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        now = time.time()
+        alive = {tok: [user, exp] for tok, (user, exp) in self._sessions.items() if exp > now}
+        self._sessions = {tok: (v[0], v[1]) for tok, v in alive.items()}
+        tmp = SESSIONS_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(alive, f, indent=2)
+        os.replace(tmp, SESSIONS_FILE)
 
     @staticmethod
     def _hash_password(password: str, salt: str) -> str:
@@ -81,6 +112,7 @@ class AuthManager:
                 return None
             token = secrets.token_urlsafe(32)
             self._sessions[token] = (self._username, time.time() + SESSION_TTL_SECONDS)
+            self._save_sessions()
             return token
 
     def validate(self, token: Optional[str]) -> Optional[str]:
@@ -93,6 +125,7 @@ class AuthManager:
             username, expires_at = entry
             if time.time() > expires_at:
                 self._sessions.pop(token, None)
+                self._save_sessions()
                 return None
             return username
 
@@ -100,7 +133,9 @@ class AuthManager:
         if not token:
             return
         with self._lock:
-            self._sessions.pop(token, None)
+            if token in self._sessions:
+                self._sessions.pop(token, None)
+                self._save_sessions()
 
     def update_credentials(
         self, current_password: str, new_username: Optional[str], new_password: Optional[str]
