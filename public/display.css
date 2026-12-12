@@ -207,6 +207,7 @@ html, body {
 
 /* Top Bar */
 .top-bar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -330,13 +331,14 @@ html, body {
   align-items: center;
   justify-content: center;
   min-height: 0;
+  overflow: hidden;
 }
 
 .card {
-  width: min(1100px, 100%);
+  width: min(1140px, 100%);
   max-height: 100%;
-  padding: clamp(20px, 3vh, 44px) clamp(22px, 3.5vw, 56px);
-  border-radius: 32px;
+  padding: clamp(18px, 2.6vh, 38px) clamp(20px, 3vw, 48px);
+  border-radius: 28px;
   background: var(--surface);
   border: 1px solid var(--surface-border);
   box-shadow:
@@ -345,9 +347,50 @@ html, body {
   backdrop-filter: blur(22px);
   text-align: center;
   position: relative;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: hidden;
   transition: box-shadow 0.5s ease, border-color 0.5s ease;
+}
+
+/* Compact header mode when Vote Arena or Bus Arena is active (fits 100% without scrollbars!) */
+.round-card.compact-arena {
+  padding: clamp(14px, 2vh, 24px) clamp(20px, 3vw, 38px);
+}
+.round-card.compact-arena .round-meta {
+  margin-bottom: 6px;
+}
+.round-card.compact-arena .round-icon {
+  display: none;
+}
+.round-card.compact-arena .round-subtitle {
+  font-size: clamp(0.85rem, 1.3vw, 1.05rem);
+  margin-bottom: 2px;
+}
+.round-card.compact-arena .round-headline {
+  font-size: clamp(1.7rem, 3.6vw, 2.8rem);
+  margin-bottom: 6px;
+}
+.round-card.compact-arena .round-message {
+  font-size: clamp(0.95rem, 1.55vw, 1.25rem);
+  line-height: 1.25;
+}
+.round-card.compact-arena .vote-arena,
+.round-card.compact-arena .bus-arena {
+  margin-top: 14px;
+  padding: 16px 20px;
+}
+.round-card.compact-arena .playing-card {
+  width: clamp(104px, 11.5vw, 148px);
+  height: clamp(146px, 16vw, 204px);
+}
+.round-card.compact-arena .playing-card .card-rank {
+  font-size: clamp(2.4rem, 4.4vw, 3.6rem);
+}
+.round-card.compact-arena .playing-card .card-suit {
+  font-size: clamp(2.2rem, 4vw, 3.3rem);
+}
+.round-card.compact-arena .qr-img {
+  width: clamp(128px, 14vw, 172px);
+  height: clamp(128px, 14vw, 172px);
 }
 
 .card::before {
@@ -560,9 +603,10 @@ html, body {
 
 /* Bottom HUD */
 .bottom-hud {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .leaderboard-strip {
@@ -830,9 +874,13 @@ html, body {
 .tv-vote-bars {
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  max-height: 28vh;
+  gap: 8px;
+  max-height: 26vh;
   overflow-y: auto;
+  scrollbar-width: none;
+}
+.tv-vote-bars::-webkit-scrollbar {
+  display: none;
 }
 .tv-bar-row {
   position: relative;

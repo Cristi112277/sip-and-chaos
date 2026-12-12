@@ -585,6 +585,7 @@
       viewLobby.classList.add('hidden');
       viewWaiting.classList.add('hidden');
       viewRound.classList.remove('hidden');
+      viewRound.classList.toggle('compact-arena', Boolean(r.vote || r.bus));
 
       roundTag.textContent = `ROUND #${r.round_number}`;
       categoryTag.textContent = CATEGORY_LABELS[r.category] || 'EVENT';
