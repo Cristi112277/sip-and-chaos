@@ -63,9 +63,17 @@
   const btnResume = document.getElementById('btn-resume');
   const btnTriggerNow = document.getElementById('btn-trigger-now');
   const btnTriggerEvent = document.getElementById('btn-trigger-event');
+  const btnCloseVote = document.getElementById('btn-close-vote');
   const btnFinishRound = document.getElementById('btn-finish-round');
   const btnStop = document.getElementById('btn-stop');
   const btnLogout = document.getElementById('btn-logout');
+
+  const tunnelStatusPill = document.getElementById('tunnel-status-pill');
+  const tunnelVoteLink = document.getElementById('tunnel-vote-link');
+  const btnCopyVoteLink = document.getElementById('btn-copy-vote-link');
+  const tunnelErrorMsg = document.getElementById('tunnel-error-msg');
+  const btnTunnelStart = document.getElementById('btn-tunnel-start');
+  const btnTunnelStop = document.getElementById('btn-tunnel-stop');
 
   const tabPlayerCount = document.getElementById('tab-player-count');
   const tabEventCount = document.getElementById('tab-event-count');
@@ -244,6 +252,47 @@
     } catch (err) {
       toast(err.message, 'error');
     }
+  });
+
+  btnCloseVote.addEventListener('click', async () => {
+    try {
+      await api('/api/game/close-vote', { method: 'POST' });
+      toast('Vote closed! Verdict displayed on TV!');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  btnTunnelStart.addEventListener('click', async () => {
+    try {
+      btnTunnelStart.disabled = true;
+      btnTunnelStart.textContent = '⏳ Connecting...';
+      await api('/api/tunnel/start', { method: 'POST', body: { provider: 'localhost.run' } });
+      toast('Starting public 4G/5G link — QR code will update in a few seconds!');
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      btnTunnelStart.disabled = false;
+      btnTunnelStart.textContent = '🌐 Enable Public 4G/5G Link';
+    }
+  });
+
+  btnTunnelStop.addEventListener('click', async () => {
+    try {
+      await api('/api/tunnel/stop', { method: 'POST' });
+      toast('Public tunnel stopped.');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  btnCopyVoteLink.addEventListener('click', () => {
+    const url = currentState?.vote_url;
+    if (!url) return;
+    navigator.clipboard?.writeText(url).then(
+      () => toast('Voting link copied!'),
+      () => toast(url)
+    );
   });
 
   btnClearCurse.addEventListener('click', async () => {
@@ -468,6 +517,37 @@
     btnResume.classList.toggle('hidden', state.status !== 'paused');
     btnStop.classList.toggle('hidden', state.status === 'idle');
     btnFinishRound.classList.toggle('hidden', state.status === 'idle' || !state.current_round);
+    const hasOpenVote = Boolean(state.current_round?.vote && state.current_round.vote.status === 'open');
+    btnCloseVote.classList.toggle('hidden', !hasOpenVote);
+
+    // Public Tunnel Status
+    const t = state.tunnel || { status: 'off' };
+    const voteUrl = state.vote_url || `${window.location.origin}/vote`;
+    tunnelVoteLink.href = voteUrl;
+    tunnelVoteLink.textContent = voteUrl;
+
+    tunnelStatusPill.className = 'pill';
+    if (t.status === 'connected' || t.status === 'manual') {
+      tunnelStatusPill.textContent = '4G/5G PUBLIC LIVE';
+      tunnelStatusPill.classList.add('pill-running');
+    } else if (t.status === 'starting') {
+      tunnelStatusPill.textContent = 'CONNECTING...';
+      tunnelStatusPill.classList.add('pill-paused');
+    } else if (t.status === 'error') {
+      tunnelStatusPill.textContent = 'TUNNEL ERROR';
+      tunnelStatusPill.classList.add('pill-idle');
+    } else {
+      tunnelStatusPill.textContent = 'LOCAL WI-FI ONLY';
+      tunnelStatusPill.classList.add('pill-idle');
+    }
+    btnTunnelStart.classList.toggle('hidden', t.status === 'connected' || t.status === 'starting');
+    btnTunnelStop.classList.toggle('hidden', t.status !== 'connected' && t.status !== 'starting');
+    if (t.error) {
+      tunnelErrorMsg.textContent = t.error;
+      tunnelErrorMsg.classList.remove('hidden');
+    } else {
+      tunnelErrorMsg.classList.add('hidden');
+    }
 
     // Live Summary
     if (state.status === 'idle') {

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Sip &amp; Chaos — Live Vote</title>
+  <link rel="stylesheet" href="/vote.css" />
+</head>
+<body>
+  <div class="vote-shell">
+    <header class="vote-header">
+      <div class="brand-row">
+        <span id="conn-dot" class="conn-dot"></span>
+        <span id="vote-party-title" class="brand-name">SIP &amp; CHAOS</span>
+      </div>
+      <span class="voter-badge">📱 LIVE VOTE</span>
+    </header>
+
+    <!-- Standby View (no active vote right now) -->
+    <main id="view-standby" class="card standby-card">
+      <div class="standby-icon">🎵</div>
+      <h1 id="standby-title">KEEP VIBING!</h1>
+      <p id="standby-sub" class="sub-text">
+        Leave this tab open — voting buttons will pop up automatically whenever a crowd vote hits the TV!
+      </p>
+
+      <div id="standby-now-card" class="now-card hidden">
+        <div class="now-label">ON THE TV RIGHT NOW</div>
+        <div id="standby-now-text" class="now-text"></div>
+      </div>
+    </main>
+
+    <!-- Active / Closed Poll View -->
+    <main id="view-poll" class="card poll-card hidden">
+      <div class="poll-top">
+        <span id="poll-badge" class="poll-badge open">🗳️ VOTE OPEN</span>
+        <span id="poll-timer" class="poll-timer">20s</span>
+      </div>
+
+      <div class="poll-icon" id="poll-icon">🗳️</div>
+      <h1 id="poll-title" class="poll-title">DEMOCRACY DRINK!</h1>
+      <p id="poll-prompt" class="poll-prompt"></p>
+
+      <div class="poll-bar-track">
+        <div id="poll-time-fill" class="poll-bar-fill"></div>
+      </div>
+
+      <!-- Verdict Banner (shown when vote closes) -->
+      <div id="poll-verdict" class="verdict-banner hidden"></div>
+
+      <!-- Vote Options -->
+      <div id="poll-options" class="options-grid"></div>
+
+      <div class="poll-footer">
+        <span id="poll-status-note">Tap an option to vote (you can change until time runs out)</span>
+        <strong id="poll-total">0 votes</strong>
+      </div>
+    </main>
+  </div>
+
+  <script src="/vote.js"></script>
+</body>
+</html>

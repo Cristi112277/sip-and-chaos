@@ -32,6 +32,19 @@ SOLO_CALLOUTS = [
     "Don't be shy — take a sip!",
 ]
 
+MOST_LIKELY_PROMPTS = [
+    "steal the AUX cord tonight",
+    "still be dancing at 4 AM",
+    "lose their phone before midnight",
+    "sing the wrong lyrics with 100% confidence",
+    "text their ex after one more drink",
+    "do an Irish exit (leave without saying goodbye)",
+    "order 3 AM food for the whole room",
+    "start a dance circle tonight",
+    "spill their drink first",
+    "fall asleep first tonight",
+]
+
 DEFAULT_EVENTS: List[Dict[str, Any]] = [
     {
         "id": "evt-touch-tag",
@@ -43,6 +56,63 @@ DEFAULT_EVENTS: List[Dict[str, Any]] = [
         "builtin": True,
         "prep_seconds": 3,
         "action_seconds": 5,
+    },
+    {
+        "id": "evt-vote-victim",
+        "title": "DEMOCRACY DRINK!",
+        "category": "vote",
+        "icon": "🗳️",
+        "description": "Scan the QR & VOTE! Whoever gets the most votes takes 2 sips!",
+        "enabled": True,
+        "builtin": True,
+        "prep_seconds": 0,
+        "action_seconds": 0,
+        "vote_mode": "players",
+        "vote_seconds": 20,
+        "verdict_type": "most_votes_drinks",
+    },
+    {
+        "id": "evt-vote-most-likely",
+        "title": "MOST LIKELY TO...",
+        "category": "vote",
+        "icon": "🏆",
+        "description": "VOTE ON YOUR PHONE! Who is most likely to {prompt}?",
+        "enabled": True,
+        "builtin": True,
+        "prep_seconds": 0,
+        "action_seconds": 0,
+        "vote_mode": "players",
+        "vote_seconds": 22,
+        "verdict_type": "most_votes_drinks",
+    },
+    {
+        "id": "evt-vote-track",
+        "title": "AUX COURT: BANGER OR SKIP?",
+        "category": "vote",
+        "icon": "🎧",
+        "description": "Vote on the track playing right now! If SKIP IT wins, {player} takes 2 sips!",
+        "enabled": True,
+        "builtin": True,
+        "prep_seconds": 0,
+        "action_seconds": 0,
+        "vote_mode": "binary",
+        "vote_options": ["🔥 BANGER!", "⏭️ SKIP IT!"],
+        "vote_seconds": 18,
+        "verdict_type": "track_verdict",
+    },
+    {
+        "id": "evt-vote-dance-off",
+        "title": "CROWD-JUDGED DANCE-OFF!",
+        "category": "vote",
+        "icon": "🕺",
+        "description": "{player} vs {player2} — DANCE! Crowd votes who WON on their phones — LOSER takes 2 sips!",
+        "enabled": True,
+        "builtin": True,
+        "prep_seconds": 0,
+        "action_seconds": 0,
+        "vote_mode": "duel",
+        "vote_seconds": 22,
+        "verdict_type": "least_votes_drinks",
     },
     {
         "id": "evt-name-song",
@@ -288,6 +358,7 @@ class GameEngine:
         self.next_trigger_at: Optional[float] = None
         self.remaining_on_pause: Optional[float] = None
         self.history: List[Dict[str, Any]] = []
+        self._votes_by_voter: Dict[str, str] = {}  # voter_token -> option_id for current round
 
         self._load_state()
         self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -353,13 +424,29 @@ class GameEngine:
     def _loop(self) -> None:
         while not self._stop_event.is_set():
             should_trigger = False
+            should_close_vote = False
             with self._lock:
+                now = time.time()
+                if (
+                    self.current_round
+                    and isinstance(self.current_round.get("vote"), dict)
+                    and self.current_round["vote"].get("status") == "open"
+                    and now >= float(self.current_round["vote"].get("closes_at", 0))
+                ):
+                    should_close_vote = True
+
                 if (
                     self.status == "running"
                     and self.next_trigger_at is not None
-                    and time.time() >= self.next_trigger_at
+                    and now >= self.next_trigger_at
                 ):
                     should_trigger = True
+
+            if should_close_vote:
+                try:
+                    self.close_active_vote()
+                except Exception as exc:
+                    print(f"[GameEngine] Vote close error: {exc}")
 
             if should_trigger:
                 try:
@@ -578,22 +665,31 @@ class GameEngine:
             p1_name = p1["name"] if p1 else "Someone"
             p2_name = p2["name"] if p2 else "Someone"
             color = random.choice(COLORS)
+            prompt = random.choice(MOST_LIKELY_PROMPTS)
 
             desc_template = evt.get("description", "")
             resolved_msg = (
                 desc_template.replace("{player}", p1_name)
                 .replace("{player2}", p2_name)
                 .replace("{color}", color)
+                .replace("{prompt}", prompt)
             )
 
+            vote_mode = evt.get("vote_mode")
             targets: List[str] = []
-            if "{player}" in desc_template and p1:
-                targets.append(p1_name)
-                p1["drinks"] = int(p1.get("drinks", 0)) + 1
-                self.last_solo_player_id = p1["id"]
-            if "{player2}" in desc_template and p2 and p2_name not in targets:
-                targets.append(p2_name)
-                p2["drinks"] = int(p2.get("drinks", 0)) + 1
+            if not vote_mode:
+                if "{player}" in desc_template and p1:
+                    targets.append(p1_name)
+                    p1["drinks"] = int(p1.get("drinks", 0)) + 1
+                    self.last_solo_player_id = p1["id"]
+                if "{player2}" in desc_template and p2 and p2_name not in targets:
+                    targets.append(p2_name)
+                    p2["drinks"] = int(p2.get("drinks", 0)) + 1
+            else:
+                if "{player}" in desc_template and p1:
+                    targets.append(p1_name)
+                if "{player2}" in desc_template and p2 and p2_name not in targets:
+                    targets.append(p2_name)
 
             # For social "everybody drinks" / beat-drop social, bump everyone's counter by 1
             if evt["id"] in ("evt-everyone", "evt-beat-drop"):
@@ -605,6 +701,41 @@ class GameEngine:
             action_start_at = (now + prep_sec) if action_sec > 0 else None
             action_end_at = (now + prep_sec + action_sec) if action_sec > 0 else None
 
+            vote_obj = None
+            vote_sec = 0
+            self._votes_by_voter = {}
+            if vote_mode:
+                vote_sec = max(8, int(evt.get("vote_seconds", 20)))
+                options: List[Dict[str, Any]] = []
+                if vote_mode == "players":
+                    for ap in self._active_players():
+                        options.append({"id": ap["id"], "label": ap["name"], "player_id": ap["id"]})
+                elif vote_mode == "duel":
+                    if p1:
+                        options.append({"id": p1["id"], "label": p1["name"], "player_id": p1["id"]})
+                    if p2 and (not p1 or p2["id"] != p1["id"]):
+                        options.append({"id": p2["id"], "label": p2["name"], "player_id": p2["id"]})
+                else:
+                    raw_opts = evt.get("vote_options") or ["🔥 YES", "👎 NO"]
+                    for idx, label in enumerate(raw_opts):
+                        options.append({"id": f"opt-{idx}", "label": str(label), "player_id": None})
+
+                vote_obj = {
+                    "status": "open",
+                    "mode": vote_mode,
+                    "verdict_type": evt.get("verdict_type", "most_votes_drinks"),
+                    "dj_player_id": p1["id"] if p1 else None,
+                    "dj_player_name": p1_name,
+                    "options": options,
+                    "counts": {opt["id"]: 0 for opt in options},
+                    "total_votes": 0,
+                    "duration_seconds": vote_sec,
+                    "opened_at": now,
+                    "closes_at": now + vote_sec,
+                    "winners": [],
+                    "result_text": None,
+                }
+
             round_obj = {
                 "id": str(uuid.uuid4()),
                 "round_number": self.round_counter,
@@ -612,7 +743,11 @@ class GameEngine:
                 "event_id": evt["id"],
                 "title": evt.get("title", "RANDOM EVENT"),
                 "headline": evt.get("title", "RANDOM EVENT"),
-                "subtitle": p1_name if "{player}" in desc_template else "EVERYONE PAY ATTENTION",
+                "subtitle": (
+                    "VOTE ON YOUR PHONE!"
+                    if vote_obj
+                    else (p1_name if "{player}" in desc_template else "EVERYONE PAY ATTENTION")
+                ),
                 "message": resolved_msg,
                 "category": evt.get("category", "chaos"),
                 "icon": evt.get("icon", "🎲"),
@@ -622,6 +757,7 @@ class GameEngine:
                 "action_seconds": action_sec,
                 "action_start_at": action_start_at,
                 "action_end_at": action_end_at,
+                "vote": vote_obj,
             }
 
             if evt.get("category") == "curse":
@@ -669,15 +805,21 @@ class GameEngine:
             extra = 0
             if self.current_round:
                 extra = self.current_round.get("prep_seconds", 0) + self.current_round.get("action_seconds", 0)
+                if isinstance(self.current_round.get("vote"), dict):
+                    extra += int(self.current_round["vote"].get("duration_seconds", 20)) + 8
             self.next_trigger_at = now + interval + extra
         else:
             interval = self._compute_next_interval()
 
         # Compute when the TV should transition from the event card to the Waiting Screen
         if self.current_round:
+            vote_data = self.current_round.get("vote")
             action_end = self.current_round.get("action_end_at")
             disp_sec = int(self.settings.get("display_duration_seconds", 15))
-            if action_end is not None:
+            if isinstance(vote_data, dict):
+                # Keep visible during voting + 8s verdict reveal (updated on vote close too)
+                self.current_round["display_until"] = vote_data["closes_at"] + 8.0
+            elif action_end is not None:
                 # Timed action challenge: linger briefly on "TIME'S UP! DRINK!" then switch to waiting
                 linger = min(5.0, max(2.5, interval * 0.4))
                 self.current_round["display_until"] = action_end + linger
@@ -829,7 +971,7 @@ class GameEngine:
         if not title or not desc:
             raise ValueError("Event title and description are required.")
         category = str(payload.get("category", "chaos"))
-        if category not in ("music", "action", "social", "duel", "curse", "chaos"):
+        if category not in ("music", "vote", "action", "social", "duel", "curse", "chaos"):
             category = "chaos"
         icon = str(payload.get("icon", "🎲")).strip()[:4] or "🎲"
         prep_sec = max(0, min(15, int(payload.get("prep_seconds", 0))))
@@ -863,7 +1005,7 @@ class GameEngine:
                 target["title"] = str(updates["title"]).strip()[:60]
             if "description" in updates and str(updates["description"]).strip():
                 target["description"] = str(updates["description"]).strip()[:240]
-            if "category" in updates and updates["category"] in ("music", "action", "social", "duel", "curse", "chaos"):
+            if "category" in updates and updates["category"] in ("music", "vote", "action", "social", "duel", "curse", "chaos"):
                 target["category"] = updates["category"]
             if "icon" in updates and str(updates["icon"]).strip():
                 target["icon"] = str(updates["icon"]).strip()[:4]
@@ -899,9 +1041,131 @@ class GameEngine:
         with self._lock:
             if self.current_round is not None:
                 now = time.time()
+                if isinstance(self.current_round.get("vote"), dict) and self.current_round["vote"].get("status") == "open":
+                    self._close_vote_locked(now)
                 self.current_round["display_until"] = now
                 if self.current_round.get("action_end_at") and self.current_round["action_end_at"] > now:
                     self.current_round["action_end_at"] = now
                 self._save_state()
         self._emit_change()
         return self.get_public_state()
+
+    # ------------------------------------------------------------------
+    # Live Crowd Voting
+    # ------------------------------------------------------------------
+    def cast_vote(self, voter_id: str, option_id: str) -> Dict[str, Any]:
+        clean_voter = str(voter_id or "").strip()[:64]
+        if not clean_voter:
+            raise ValueError("Missing voter ID.")
+        with self._lock:
+            if not self.current_round or not isinstance(self.current_round.get("vote"), dict):
+                raise ValueError("There is no active vote right now.")
+            vote = self.current_round["vote"]
+            if vote.get("status") != "open":
+                raise ValueError("Voting is already closed for this round.")
+            if option_id not in vote["counts"]:
+                raise ValueError("Invalid vote option.")
+
+            prev = self._votes_by_voter.get(clean_voter)
+            if prev != option_id:
+                if prev and prev in vote["counts"]:
+                    vote["counts"][prev] = max(0, vote["counts"][prev] - 1)
+                self._votes_by_voter[clean_voter] = option_id
+                vote["counts"][option_id] = vote["counts"].get(option_id, 0) + 1
+                vote["total_votes"] = sum(vote["counts"].values())
+        self._emit_change()
+        return self.get_public_state()
+
+    def close_active_vote(self) -> Dict[str, Any]:
+        changed = False
+        with self._lock:
+            if (
+                self.current_round
+                and isinstance(self.current_round.get("vote"), dict)
+                and self.current_round["vote"].get("status") == "open"
+            ):
+                self._close_vote_locked(time.time())
+                self._save_state()
+                changed = True
+        if changed:
+            self._emit_change()
+        return self.get_public_state()
+
+    def _close_vote_locked(self, now: float) -> None:
+        assert self.current_round is not None
+        vote = self.current_round["vote"]
+        vote["status"] = "closed"
+        vote["closed_at"] = now
+
+        options = vote.get("options", [])
+        counts = vote.get("counts", {})
+        total = sum(counts.values())
+        vote["total_votes"] = total
+        verdict_type = vote.get("verdict_type", "most_votes_drinks")
+
+        if total == 0:
+            vote["winners"] = []
+            vote["result_text"] = "No votes cast — EVERYBODY takes a sip!"
+            for p in self._active_players():
+                p["drinks"] = int(p.get("drinks", 0)) + 1
+        elif verdict_type == "track_verdict":
+            c0 = counts.get("opt-0", 0)
+            c1 = counts.get("opt-1", 0)
+            dj_name = vote.get("dj_player_name", "The DJ")
+            dj_id = vote.get("dj_player_id")
+            if c1 > c0:
+                vote["winners"] = [options[1]["label"]]
+                vote["result_text"] = f"⏭️ SKIP IT WINS! {dj_name} takes 2 sips — pass the AUX!"
+                for p in self.players:
+                    if p["id"] == dj_id:
+                        p["drinks"] = int(p.get("drinks", 0)) + 1
+            elif c0 > c1:
+                vote["winners"] = [options[0]["label"]]
+                vote["result_text"] = f"🔥 CERTIFIED BANGER! {dj_name} is safe — everyone else drinks!"
+                for p in self._active_players():
+                    if p["id"] != dj_id:
+                        p["drinks"] = int(p.get("drinks", 0)) + 1
+            else:
+                vote["winners"] = [o["label"] for o in options]
+                vote["result_text"] = "⚖️ SPLIT CROWD! Everybody takes a sip!"
+        elif verdict_type == "least_votes_drinks" and len(options) >= 2:
+            max_c = max(counts.values())
+            min_c = min(counts.values())
+            winners = [o for o in options if counts.get(o["id"], 0) == max_c]
+            losers = [o for o in options if counts.get(o["id"], 0) == min_c]
+            vote["winners"] = [w["label"] for w in winners]
+            if max_c == min_c:
+                names = " & ".join(o["label"] for o in options)
+                vote["result_text"] = f"⚖️ IT'S A TIE! {names} BOTH drink!"
+                for o in options:
+                    self._bump_player_drink(o.get("player_id"))
+            else:
+                win_names = " & ".join(w["label"] for w in winners)
+                lose_names = " & ".join(l["label"] for l in losers)
+                vote["result_text"] = f"🏆 {win_names} WINS! {lose_names} takes 2 sips!"
+                for l in losers:
+                    self._bump_player_drink(l.get("player_id"))
+        else:
+            max_c = max(counts.values())
+            top = [o for o in options if counts.get(o["id"], 0) == max_c]
+            vote["winners"] = [o["label"] for o in top]
+            names = " & ".join(o["label"] for o in top)
+            if len(top) == 1:
+                vote["result_text"] = f"🗳️ THE CROWD CHOSE {names}! Take 2 sips!"
+            else:
+                vote["result_text"] = f"🗳️ TIE BETWEEN {names}! Take 2 sips!"
+            for o in top:
+                self._bump_player_drink(o.get("player_id"))
+
+        # Show the verdict clearly on TV for 8 seconds before going to Waiting Screen
+        self.current_round["display_until"] = now + 8.0
+        if self.history and self.history[0].get("id") == self.current_round.get("id"):
+            self.history[0] = dict(self.current_round)
+
+    def _bump_player_drink(self, player_id: Optional[str]) -> None:
+        if not player_id:
+            return
+        for p in self.players:
+            if p["id"] == player_id:
+                p["drinks"] = int(p.get("drinks", 0)) + 1
+                break

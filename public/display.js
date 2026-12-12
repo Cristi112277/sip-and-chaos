@@ -170,6 +170,21 @@
   const musicEq = document.getElementById('music-eq');
   const alertFlash = document.getElementById('alert-flash');
 
+  const voteArena = document.getElementById('vote-arena');
+  const tvVoteStatus = document.getElementById('tv-vote-status');
+  const tvVoteCountdown = document.getElementById('tv-vote-countdown');
+  const tvVoteTotal = document.getElementById('tv-vote-total');
+  const tvVoteVerdict = document.getElementById('tv-vote-verdict');
+  const tvVoteBars = document.getElementById('tv-vote-bars');
+  const tvVoteQr = document.getElementById('tv-vote-qr');
+  const tvVoteNetBadge = document.getElementById('tv-vote-net-badge');
+  const tvVoteUrl = document.getElementById('tv-vote-url');
+
+  const cornerQrDock = document.getElementById('corner-qr-dock');
+  const dockQrImg = document.getElementById('dock-qr-img');
+  const dockNetBadge = document.getElementById('dock-net-badge');
+  const dockQrUrl = document.getElementById('dock-qr-url');
+
   const leaderboardStrip = document.getElementById('leaderboard-strip');
   const countdownWrap = document.getElementById('countdown-wrap');
   const countdownLabel = document.getElementById('countdown-label');
@@ -286,12 +301,37 @@
   const CATEGORY_LABELS = {
     solo: 'SOLO DRINK',
     music: 'MUSIC EVENT',
+    vote: 'CROWD VOTE',
     action: 'ACTION CHALLENGE',
     social: 'GROUP EVENT',
     duel: 'HEAD-TO-HEAD',
     curse: 'ACTIVE CURSE',
     chaos: 'CHAOS EVENT',
   };
+
+  let lastQrUrl = '';
+  let playedVerdictForRound = null;
+
+  function syncQrWidgets(state) {
+    const url = state.vote_url || `${window.location.origin}/vote`;
+    const isPublic = Boolean(state.is_public_vote_url);
+    if (url !== lastQrUrl) {
+      lastQrUrl = url;
+      const qrSrc = `/api/qr.svg?url=${encodeURIComponent(url)}`;
+      if (tvVoteQr) tvVoteQr.src = qrSrc;
+      if (dockQrImg) dockQrImg.src = qrSrc;
+    }
+    const shortUrl = url.replace(/^https?:\/\//, '');
+    if (tvVoteUrl) tvVoteUrl.textContent = shortUrl;
+    if (dockQrUrl) dockQrUrl.textContent = shortUrl;
+
+    const badgeText = isPublic ? '🌐 4G/5G Ready' : '📶 Same Wi-Fi';
+    [tvVoteNetBadge, dockNetBadge].forEach((el) => {
+      if (!el) return;
+      el.textContent = badgeText;
+      el.classList.toggle('public', isPublic);
+    });
+  }
 
   function triggerRoomFlash() {
     if (!alertFlash) return;
@@ -313,6 +353,7 @@
     const title = state.settings?.party_title || 'SIP & CHAOS';
     partyTitleEl.textContent = title;
     document.title = `${title} — Party Display`;
+    syncQrWidgets(state);
 
     // Status Pill
     statusPill.className = 'status-pill';
@@ -411,6 +452,56 @@
       }
     }
 
+    if (cornerQrDock) {
+      const showingVoteArena =
+        currentVisualMode === 'round' && Boolean(state.current_round && state.current_round.vote);
+      cornerQrDock.classList.toggle('hidden', showingVoteArena);
+    }
+
+    // Render Live Voting Arena if current round is a vote
+    if (currentVisualMode === 'round' && state.current_round && state.current_round.vote) {
+      const r = state.current_round;
+      const v = r.vote;
+      voteArena.classList.remove('hidden');
+      const isOpen = v.status === 'open';
+      tvVoteStatus.textContent = isOpen ? '🗳️ VOTING OPEN' : '🏁 RESULTS IN!';
+      tvVoteStatus.classList.toggle('closed', !isOpen);
+      const total = v.total_votes || 0;
+      tvVoteTotal.textContent = `${total} ${total === 1 ? 'vote' : 'votes'}`;
+
+      if (!isOpen && v.result_text) {
+        tvVoteVerdict.classList.remove('hidden');
+        tvVoteVerdict.textContent = v.result_text;
+        if (playedVerdictForRound !== r.id) {
+          playedVerdictForRound = r.id;
+          burstConfetti(true);
+          playEventFanfare();
+        }
+      } else {
+        tvVoteVerdict.classList.add('hidden');
+      }
+
+      const winners = new Set(v.winners || []);
+      const sortedOpts = [...(v.options || [])].sort(
+        (a, b) => ((v.counts && v.counts[b.id]) || 0) - ((v.counts && v.counts[a.id]) || 0)
+      );
+      tvVoteBars.innerHTML = sortedOpts
+        .map((opt) => {
+          const c = (v.counts && v.counts[opt.id]) || 0;
+          const pct = total > 0 ? Math.round((c / total) * 100) : 0;
+          const isWin = !isOpen && winners.has(opt.label);
+          return `
+            <div class="tv-bar-row ${isWin ? 'winner' : ''}">
+              <div class="tv-bar-fill" style="width: ${pct}%"></div>
+              <span class="tv-bar-name">${isWin ? '👑 ' : ''}${escapeHtml(opt.label)}</span>
+              <span class="tv-bar-val">${c} (${pct}%)</span>
+            </div>`;
+        })
+        .join('');
+    } else if (voteArena) {
+      voteArena.classList.add('hidden');
+    }
+
     // Optional Leaderboard Strip
     if (state.settings?.show_leaderboard && activePlayers.length > 0 && state.status !== 'idle') {
       leaderboardStrip.classList.remove('hidden');
@@ -475,6 +566,17 @@
       const r = latestState.current_round;
       if (currentVisualMode === 'round' && isRoundFinished(r, now)) {
         showWaitingView(latestState);
+        if (cornerQrDock) cornerQrDock.classList.remove('hidden');
+      }
+
+      // 2b. Live voting countdown
+      if (currentVisualMode === 'round' && r && r.vote && tvVoteCountdown) {
+        if (r.vote.status === 'open') {
+          const rem = Math.max(0, r.vote.closes_at - now);
+          tvVoteCountdown.textContent = `${Math.ceil(rem)}s`;
+        } else {
+          tvVoteCountdown.textContent = 'CLOSED';
+        }
       }
 
       // 3. Timed Action Challenge (e.g., 3s prep -> 5s Touch Tag!)

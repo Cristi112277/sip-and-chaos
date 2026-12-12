@@ -83,6 +83,26 @@
           </div>
         </div>
 
+        <!-- Live Voting Arena (bars + scannable QR code) -->
+        <div id="vote-arena" class="vote-arena hidden">
+          <div class="vote-bars-col">
+            <div class="vote-status-row">
+              <span id="tv-vote-status" class="vote-status-pill">🗳️ VOTING OPEN</span>
+              <span id="tv-vote-countdown" class="vote-countdown">20s</span>
+              <span id="tv-vote-total" class="vote-total">0 votes</span>
+            </div>
+            <div id="tv-vote-verdict" class="tv-vote-verdict hidden"></div>
+            <div id="tv-vote-bars" class="tv-vote-bars"></div>
+          </div>
+
+          <div class="vote-qr-col">
+            <img id="tv-vote-qr" class="qr-img" src="/api/qr.svg" alt="Scan to Vote" />
+            <div class="qr-caption">SCAN TO VOTE</div>
+            <div id="tv-vote-net-badge" class="net-badge">📶 Same Wi-Fi</div>
+            <div id="tv-vote-url" class="qr-url"></div>
+          </div>
+        </div>
+
         <!-- Club Equalizer Bars (shown on Music events) -->
         <div id="music-eq" class="eq-bars hidden" aria-hidden="true">
           <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
@@ -137,6 +157,16 @@
       </div>
     </footer>
   </div>
+
+  <!-- Corner QR Dock (shown in Lobby & Waiting Screen so guests can pre-join /vote) -->
+  <aside id="corner-qr-dock" class="corner-qr-dock">
+    <img id="dock-qr-img" class="dock-qr-img" src="/api/qr.svg" alt="Scan to Vote" />
+    <div class="dock-qr-info">
+      <div class="dock-qr-title">SCAN FOR VOTES</div>
+      <div id="dock-net-badge" class="net-badge">📶 Same Wi-Fi</div>
+      <div id="dock-qr-url" class="dock-qr-url"></div>
+    </div>
+  </aside>
 
   <script src="/display.js"></script>
 </body>

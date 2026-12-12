@@ -1,0 +1,181 @@
+"""One-click public HTTPS tunnel manager (zero-install via built-in OpenSSH -> localhost.run)."""
+import re
+import shutil
+import subprocess
+import threading
+import time
+from typing import Callable, Dict, Optional
+
+
+LHR_URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.(?:lhr\.life|localhost\.run)")
+CF_URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+
+
+class TunnelManager:
+    def __init__(self, on_update: Optional[Callable[[Dict[str, Optional[str]]], None]] = None):
+        self._lock = threading.RLock()
+        self._on_update = on_update
+        self._proc: Optional[subprocess.Popen] = None
+        self._status: str = "off"  # "off" | "starting" | "connected" | "error"
+        self._url: Optional[str] = None
+        self._provider: Optional[str] = None
+        self._error: Optional[str] = None
+        self._manual_url: Optional[str] = None
+
+    def get_status(self) -> Dict[str, Optional[str]]:
+        with self._lock:
+            effective_url = self._manual_url or self._url
+            return {
+                "status": "manual" if self._manual_url else self._status,
+                "url": effective_url,
+                "tunnel_url": self._url,
+                "manual_url": self._manual_url,
+                "provider": "custom" if self._manual_url else self._provider,
+                "error": self._error,
+            }
+
+    def _emit(self) -> None:
+        if self._on_update:
+            try:
+                self._on_update(self.get_status())
+            except Exception:
+                pass
+
+    def set_manual_url(self, url: Optional[str]) -> Dict[str, Optional[str]]:
+        clean = (url or "").strip().rstrip("/")
+        if clean and not clean.startswith(("http://", "https://")):
+            clean = "https://" + clean
+        with self._lock:
+            self._manual_url = clean or None
+        self._emit()
+        return self.get_status()
+
+    def start(self, local_port: int, provider: str = "auto") -> Dict[str, Optional[str]]:
+        with self._lock:
+            self._stop_proc_locked()
+            self._manual_url = None
+            self._url = None
+            self._error = None
+
+            chosen = provider
+            if chosen == "auto":
+                if shutil.which("cloudflared"):
+                    chosen = "cloudflared"
+                elif shutil.which("ssh"):
+                    chosen = "localhost.run"
+                else:
+                    self._status = "error"
+                    self._error = "Neither 'cloudflared' nor 'ssh' found on this machine."
+                    self._emit()
+                    return self.get_status()
+
+            if chosen == "cloudflared":
+                cmd = ["cloudflared", "tunnel", "--url", f"http://127.0.0.1:{local_port}"]
+                url_re = CF_URL_RE
+            else:
+                chosen = "localhost.run"
+                cmd = [
+                    "ssh",
+                    "-o",
+                    "StrictHostKeyChecking=no",
+                    "-o",
+                    "UserKnownHostsFile=NUL",
+                    "-o",
+                    "ServerAliveInterval=30",
+                    "-o",
+                    "ExitOnForwardFailure=yes",
+                    "-T",
+                    "-R",
+                    f"80:127.0.0.1:{local_port}",
+                    "nokey@localhost.run",
+                ]
+                url_re = LHR_URL_RE
+
+            self._provider = chosen
+            self._status = "starting"
+
+            try:
+                creationflags = 0
+                if hasattr(subprocess, "CREATE_NO_WINDOW"):
+                    creationflags = subprocess.CREATE_NO_WINDOW
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    creationflags=creationflags,
+                )
+                self._proc = proc
+            except Exception as exc:
+                self._status = "error"
+                self._error = f"Failed to launch {chosen}: {exc}"
+                self._emit()
+                return self.get_status()
+
+            t = threading.Thread(target=self._watch_output, args=(proc, url_re), daemon=True)
+            t.start()
+
+        self._emit()
+        return self.get_status()
+
+    def _watch_output(self, proc: subprocess.Popen, url_re: re.Pattern) -> None:
+        assert proc.stdout is not None
+        last_lines = []
+        try:
+            for line in proc.stdout:
+                stripped = line.strip()
+                if stripped:
+                    last_lines.append(stripped)
+                    last_lines = last_lines[-8:]
+                m = url_re.search(line)
+                if m:
+                    found_url = m.group(0).rstrip("/")
+                    with self._lock:
+                        if self._proc is proc:
+                            self._url = found_url
+                            self._status = "connected"
+                            self._error = None
+                    print(f"[Tunnel] Public Voting URL active: {found_url}/vote")
+                    self._emit()
+        except Exception as exc:
+            with self._lock:
+                if self._proc is proc:
+                    self._error = str(exc)
+        finally:
+            rc = proc.poll()
+            with self._lock:
+                if self._proc is proc:
+                    self._proc = None
+                    if self._status != "off":
+                        self._status = "error" if self._url is None else "off"
+                        if self._url is None and not self._error:
+                            hint = last_lines[-1] if last_lines else f"Exited with code {rc}"
+                            self._error = f"Tunnel closed before connecting ({hint})"
+                        self._url = None
+            self._emit()
+
+    def _stop_proc_locked(self) -> None:
+        proc = self._proc
+        self._proc = None
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+    def stop(self) -> Dict[str, Optional[str]]:
+        with self._lock:
+            self._status = "off"
+            self._url = None
+            self._error = None
+            self._stop_proc_locked()
+        self._emit()
+        return self.get_status()

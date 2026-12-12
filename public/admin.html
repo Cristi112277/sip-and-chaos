@@ -73,8 +73,30 @@
         <button id="btn-resume" class="btn btn-success btn-lg hidden">▶ Resume</button>
         <button id="btn-trigger-now" class="btn btn-primary" title="Trigger a random player or event immediately">⚡ Trigger Now</button>
         <button id="btn-trigger-event" class="btn btn-accent" title="Force a random event immediately">🎲 Random Event</button>
+        <button id="btn-close-vote" class="btn btn-warning hidden" title="Close voting early and reveal the winner">🏁 Close Vote</button>
         <button id="btn-finish-round" class="btn btn-ghost hidden" title="Finish current event and show the waiting screen">✓ Waiting Screen</button>
         <button id="btn-stop" class="btn btn-danger-outline hidden">⏹ Stop</button>
+      </div>
+    </section>
+
+    <!-- Public 4G/5G Voting Link Bar -->
+    <section class="tunnel-banner">
+      <div class="tunnel-info">
+        <div class="tunnel-top">
+          <span class="tunnel-title">🌐 Mobile Voting Link (No Same Wi-Fi Needed!)</span>
+          <span id="tunnel-status-pill" class="pill pill-idle">LOCAL WI-FI ONLY</span>
+        </div>
+        <div class="tunnel-url-row">
+          <span class="muted-sm">Active TV QR points to:</span>
+          <a id="tunnel-vote-link" href="/vote" target="_blank" class="text-link">Loading...</a>
+          <button id="btn-copy-vote-link" type="button" class="btn btn-xs btn-ghost">📋 Copy</button>
+        </div>
+        <div id="tunnel-error-msg" class="tunnel-error hidden"></div>
+      </div>
+
+      <div class="tunnel-actions">
+        <button id="btn-tunnel-start" type="button" class="btn btn-primary">🌐 Enable Public 4G/5G Link</button>
+        <button id="btn-tunnel-stop" type="button" class="btn btn-danger-outline hidden">⏹ Stop Public Link</button>
       </div>
     </section>
 
@@ -277,6 +299,7 @@
               <label for="evt-category">Category</label>
               <select id="evt-category">
                 <option value="music">Music Event (Club Neon)</option>
+                <option value="vote">Crowd Vote (Lime/Cyan)</option>
                 <option value="action">Action Challenge (Red/Orange)</option>
                 <option value="social">Group / Social (Gold)</option>
                 <option value="duel">Duel / Head-to-Head (Magenta)</option>

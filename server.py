@@ -13,9 +13,11 @@ import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from game_engine import DATA_DIR, GameEngine
+from qr_svg import make_qr_svg
+from tunnel import TunnelManager
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -150,7 +152,40 @@ class SSEBroker:
 
 broker = SSEBroker()
 auth = AuthManager()
-engine = GameEngine(on_change=lambda state: broker.publish("state", state))
+SERVER_PORT = 8080
+
+
+def get_local_ip() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+def build_full_state() -> Dict[str, Any]:
+    state = engine.get_public_state()
+    t_status = tunnel.get_status()
+    lan_ip = get_local_ip()
+    lan_base = f"http://{lan_ip}:{SERVER_PORT}"
+    public_base = t_status.get("url")
+    vote_url = f"{public_base}/vote" if public_base else f"{lan_base}/vote"
+    state["tunnel"] = t_status
+    state["lan_url"] = lan_base
+    state["vote_url"] = vote_url
+    state["is_public_vote_url"] = bool(public_base)
+    return state
+
+
+def broadcast_state(_: Any = None) -> None:
+    broker.publish("state", build_full_state())
+
+
+tunnel = TunnelManager(on_update=broadcast_state)
+engine = GameEngine(on_change=broadcast_state)
 
 
 class DrinkingGameHandler(BaseHTTPRequestHandler):
@@ -240,7 +275,22 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
 
         if path == "/api/state":
-            self._send_json(engine.get_public_state())
+            self._send_json(build_full_state())
+            return
+
+        if path == "/api/qr.svg":
+            qs = parse_qs(urlparse(self.path).query)
+            target_url = (qs.get("url") or [None])[0] or build_full_state()["vote_url"]
+            try:
+                svg = make_qr_svg(target_url).encode("utf-8")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+                self.send_header("Content-Length", str(len(svg)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(svg)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
 
         if path == "/api/me":
@@ -259,6 +309,9 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
         if path in ("/admin", "/admin/", "/admin.html"):
             self._serve_file("admin.html")
             return
+        if path in ("/vote", "/vote/", "/vote.html"):
+            self._serve_file("vote.html")
+            return
 
         self._serve_file(path)
 
@@ -273,7 +326,7 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
         q = broker.subscribe()
         try:
             # Push initial snapshot immediately
-            initial = engine.get_public_state()
+            initial = build_full_state()
             init_payload = f"event: state\ndata: {json.dumps(initial, ensure_ascii=False)}\n\n".encode("utf-8")
             self.wfile.write(init_payload)
             self.wfile.flush()
@@ -324,6 +377,17 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True}, HTTPStatus.OK, extra_headers=[("Set-Cookie", cookie)])
             return
 
+        # Public guest vote submission (no admin auth required)
+        if path == "/api/vote":
+            try:
+                voter_id = str(body.get("voter_id", "")).strip()
+                option_id = str(body.get("option_id", "")).strip()
+                engine.cast_vote(voter_id, option_id)
+                self._send_json({"ok": True, "state": build_full_state()})
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
         # All remaining POST endpoints require auth
         if not self._require_auth():
             return
@@ -370,7 +434,29 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/game/finish-round":
-                self._send_json(engine.finish_current_round())
+                engine.finish_current_round()
+                self._send_json(build_full_state())
+                return
+
+            if path == "/api/game/close-vote":
+                engine.close_active_vote()
+                self._send_json(build_full_state())
+                return
+
+            if path == "/api/tunnel/start":
+                provider = str(body.get("provider", "localhost.run"))
+                status = tunnel.start(SERVER_PORT, provider=provider)
+                self._send_json({"tunnel": status, "state": build_full_state()})
+                return
+
+            if path == "/api/tunnel/stop":
+                status = tunnel.stop()
+                self._send_json({"tunnel": status, "state": build_full_state()})
+                return
+
+            if path == "/api/tunnel/manual":
+                status = tunnel.set_manual_url(body.get("url"))
+                self._send_json({"tunnel": status, "state": build_full_state()})
                 return
 
             if path == "/api/game/trigger":
@@ -473,22 +559,14 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
             self._send_json({"error": f"Server error: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
-def get_local_ip() -> str:
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-    except Exception:
-        return "127.0.0.1"
-
-
 def main() -> None:
+    global SERVER_PORT
     parser = argparse.ArgumentParser(description="Sip & Chaos Drinking Game Server")
     parser.add_argument("--host", default=os.environ.get("HOST", "0.0.0.0"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8080")))
+    parser.add_argument("--public", action="store_true", help="Auto-start zero-install public tunnel for 4G/5G voting")
     args = parser.parse_args()
+    SERVER_PORT = args.port
 
     ThreadingHTTPServer.allow_reuse_address = True
     server = ThreadingHTTPServer((args.host, args.port), DrinkingGameHandler)
@@ -499,9 +577,11 @@ def main() -> None:
     print("=" * 60)
     print(f"  TV / Party Display : http://localhost:{args.port}")
     print(f"  Admin Dashboard    : http://localhost:{args.port}/admin")
-    if lan_ip != "127.0.0.1":
-        print(f"  Phone / Wi-Fi URL  : http://{lan_ip}:{args.port}/admin")
+    print(f"  Mobile Voting Page : http://{lan_ip}:{args.port}/vote")
     print("  Default Login      : admin / admin")
+    if args.public:
+        print("  Public Tunnel      : Starting zero-install HTTPS link...")
+        tunnel.start(args.port, provider="localhost.run")
     print("=" * 60)
     print("  Press Ctrl+C to stop.")
 
@@ -510,6 +590,7 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\nShutting down...")
     finally:
+        tunnel.stop()
         engine.stop_engine()
         server.server_close()
 

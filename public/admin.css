@@ -221,6 +221,48 @@ code {
   align-items: center;
 }
 
+/* Public Tunnel Banner */
+.tunnel-banner {
+  background: var(--panel);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 16px;
+  padding: 14px 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.tunnel-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.tunnel-title {
+  font-weight: 800;
+  font-size: 0.96rem;
+}
+.tunnel-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+}
+.tunnel-error {
+  margin-top: 6px;
+  font-size: 0.84rem;
+  color: #fca5a5;
+}
+.tunnel-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 /* Tabs */
 .tabs {
   display: flex;
@@ -522,6 +564,7 @@ input[type="range"] {
   color: #cbd5e1;
 }
 .cat-music { background: rgba(232, 121, 249, 0.24); color: #f5d0fe; }
+.cat-vote { background: rgba(163, 230, 53, 0.22); color: #d9f99d; }
 .cat-action { background: rgba(239, 68, 68, 0.22); color: #fca5a5; }
 .cat-social { background: rgba(245, 158, 11, 0.22); color: #fde68a; }
 .cat-duel { background: rgba(236, 72, 153, 0.22); color: #f9a8d4; }
