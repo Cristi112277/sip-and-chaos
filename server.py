@@ -194,6 +194,7 @@ SERVER_PORT = 8080
 def get_local_ip() -> str:
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0.5)
         s.connect(("8.8.8.8", 80))
         ip = s.getsockname()[0]
         s.close()
@@ -202,11 +203,13 @@ def get_local_ip() -> str:
         return "127.0.0.1"
 
 
+CACHED_LAN_IP = get_local_ip()
+
+
 def build_full_state() -> Dict[str, Any]:
     state = engine.get_public_state()
     t_status = tunnel.get_status()
-    lan_ip = get_local_ip()
-    lan_base = f"http://{lan_ip}:{SERVER_PORT}"
+    lan_base = f"http://{CACHED_LAN_IP}:{SERVER_PORT}"
     public_base = t_status.get("url")
     vote_url = f"{public_base}/vote" if public_base else f"{lan_base}/vote"
     state["tunnel"] = t_status
@@ -314,10 +317,12 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
         extra_headers: Optional[List[Tuple[str, str]]] = None,
     ) -> None:
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
         if extra_headers:
             for k, v in extra_headers:
                 self.send_header(k, v)
@@ -327,6 +332,7 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
     def _serve_file(self, rel_path: str) -> None:
         safe_path = os.path.normpath(os.path.join(PUBLIC_DIR, rel_path.lstrip("/")))
         if not safe_path.startswith(os.path.normpath(PUBLIC_DIR)) or not os.path.isfile(safe_path):
+            self.close_connection = True
             self.send_error(HTTPStatus.NOT_FOUND, "File not found")
             return
         mime, _ = mimetypes.guess_type(safe_path)
@@ -336,10 +342,12 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
             mime += "; charset=utf-8"
         with open(safe_path, "rb") as f:
             content = f.read()
+        self.close_connection = True
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(content)
 
@@ -348,6 +356,14 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------
     def do_GET(self) -> None:
         path = urlparse(self.path).path
+
+        if path == "/favicon.ico":
+            self.close_connection = True
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            return
 
         if path == "/api/state":
             self._send_json(build_full_state())
@@ -358,14 +374,17 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
             target_url = (qs.get("url") or [None])[0] or build_full_state()["vote_url"]
             try:
                 svg = make_qr_svg(target_url).encode("utf-8")
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
-                self.send_header("Content-Length", str(len(svg)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(svg)
-            except Exception as exc:
+            except ValueError as exc:
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self.close_connection = True
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+            self.send_header("Content-Length", str(len(svg)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(svg)
             return
 
         if path == "/api/me":
@@ -391,10 +410,11 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
         self._serve_file(path)
 
     def _handle_sse(self) -> None:
+        self.close_connection = True
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "keep-alive")
+        self.send_header("Connection", "close")
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
 
@@ -408,11 +428,11 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
 
             while True:
                 try:
-                    msg = q.get(timeout=15)
+                    msg = q.get(timeout=5)
                     self.wfile.write(msg)
                     self.wfile.flush()
                 except queue.Empty:
-                    # Heartbeat keepalive
+                    # Heartbeat keepalive (also quickly detects disconnected tabs)
                     self.wfile.write(b": ping\n\n")
                     self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
@@ -666,6 +686,7 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
 
 class QuietThreadingHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
+    daemon_threads = True
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         import sys

@@ -655,12 +655,23 @@
   // ------------------------------------------------------------------
   // Live SSE Connection with Auto-Reconnect
   // ------------------------------------------------------------------
+  let sse = null;
+  function closeSSE() {
+    if (sse) {
+      sse.close();
+      sse = null;
+    }
+  }
+  window.addEventListener('beforeunload', closeSSE);
+  window.addEventListener('pagehide', closeSSE);
+
   function connectSSE() {
-    const es = new EventSource('/api/stream');
-    es.addEventListener('open', () => {
+    closeSSE();
+    sse = new EventSource('/api/stream');
+    sse.addEventListener('open', () => {
       liveDot.classList.add('connected');
     });
-    es.addEventListener('state', (ev) => {
+    sse.addEventListener('state', (ev) => {
       try {
         const state = JSON.parse(ev.data);
         renderState(state);
@@ -668,17 +679,17 @@
         console.error('Failed to parse SSE state:', err);
       }
     });
-    es.addEventListener('error', () => {
+    sse.addEventListener('error', () => {
       liveDot.classList.remove('connected');
-      es.close();
+      closeSSE();
       setTimeout(connectSSE, 2000);
     });
   }
 
-  // Initial fetch + SSE
+  // Initial fetch + deferred SSE (prevents browser load spinner hang)
   fetch('/api/state')
     .then((r) => r.json())
     .then(renderState)
     .catch(() => {});
-  connectSSE();
+  window.addEventListener('load', () => setTimeout(connectSSE, 100));
 })();

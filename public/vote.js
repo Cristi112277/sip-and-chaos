@@ -217,19 +217,30 @@
 
   // SSE with resilient cellular fallback polling
   let sseConnected = false;
+  let sse = null;
+  function closeSSE() {
+    if (sse) {
+      sse.close();
+      sse = null;
+    }
+  }
+  window.addEventListener('beforeunload', closeSSE);
+  window.addEventListener('pagehide', closeSSE);
+
   function connectSSE() {
-    const es = new EventSource('/api/stream');
-    es.addEventListener('open', () => {
+    closeSSE();
+    sse = new EventSource('/api/stream');
+    sse.addEventListener('open', () => {
       sseConnected = true;
       connDot.classList.add('ok');
     });
-    es.addEventListener('state', (ev) => {
+    sse.addEventListener('state', (ev) => {
       try { renderState(JSON.parse(ev.data)); } catch (_) {}
     });
-    es.addEventListener('error', () => {
+    sse.addEventListener('error', () => {
       sseConnected = false;
       connDot.classList.remove('ok');
-      es.close();
+      closeSSE();
       setTimeout(connectSSE, 2500);
     });
   }
@@ -245,7 +256,7 @@
   }
 
   fetchState();
-  connectSSE();
+  window.addEventListener('load', () => setTimeout(connectSSE, 100));
   setInterval(() => {
     if (!sseConnected) fetchState();
   }, 3000);

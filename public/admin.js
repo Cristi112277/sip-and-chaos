@@ -129,11 +129,23 @@
   function showDashboard() {
     loginView.classList.add('hidden');
     dashboardView.classList.remove('hidden');
-    connectSSE();
+    // Defer SSE slightly so page load spinner finishes cleanly first
+    setTimeout(() => {
+      if (!dashboardView.classList.contains('hidden')) connectSSE();
+    }, 150);
   }
 
+  function closeSSE() {
+    if (sse) {
+      sse.close();
+      sse = null;
+    }
+  }
+  window.addEventListener('beforeunload', closeSSE);
+  window.addEventListener('pagehide', closeSSE);
+
   function connectSSE() {
-    if (sse) sse.close();
+    closeSSE();
     sse = new EventSource('/api/stream');
     sse.addEventListener('state', (ev) => {
       try {
@@ -141,8 +153,7 @@
       } catch (e) {}
     });
     sse.addEventListener('error', () => {
-      if (sse) sse.close();
-      sse = null;
+      closeSSE();
       setTimeout(() => {
         if (!dashboardView.classList.contains('hidden')) connectSSE();
       }, 2500);
@@ -764,10 +775,11 @@
   // Boot Check
   // ------------------------------------------------------------------
   api('/api/me')
-    .then((me) => {
+    .then(async (me) => {
       if (me.authenticated) {
+        const state = await api('/api/state');
+        renderState(state);
         showDashboard();
-        return api('/api/state').then(renderState);
       } else {
         showLogin();
       }
