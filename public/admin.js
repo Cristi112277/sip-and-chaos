@@ -825,9 +825,9 @@
 
         const ACTION_BTNS = {
           higher_or_lower: [
-            { label: '▲ Higher', action: 'guess', payload: { guess: 'higher' }, cls: 'btn-success' },
-            { label: '= Same', action: 'guess', payload: { guess: 'same' }, cls: 'btn-accent' },
-            { label: '▼ Lower', action: 'guess', payload: { guess: 'lower' }, cls: 'btn-warning' },
+            { label: '▲ Higher', action: 'guess', payload: { choice: 'higher' }, cls: 'btn-success' },
+            { label: '= Same', action: 'guess', payload: { choice: 'same' }, cls: 'btn-accent' },
+            { label: '▼ Lower', action: 'guess', payload: { choice: 'lower' }, cls: 'btn-warning' },
             { label: '💰 Cash Out', action: 'cash_out', payload: {}, cls: 'btn-primary' },
             { label: '➡ Next Turn', action: 'next_turn', payload: {}, cls: 'btn-ghost' },
             { label: '🔄 Reset Deck', action: 'reset', payload: {}, cls: 'btn-ghost' },
@@ -838,9 +838,9 @@
           ],
           never_have_i_ever: [
             { label: '➡ Next Confession', action: 'next', payload: {}, cls: 'btn-primary btn-lg' },
-            { label: '🔥 Chaotic Only', action: 'set_vibe', payload: { vibe: 'chaotic' }, cls: 'btn-accent' },
-            { label: '😎 Chill Only', action: 'set_vibe', payload: { vibe: 'chill' }, cls: 'btn-ghost' },
-            { label: '🎲 All Vibes', action: 'set_vibe', payload: { vibe: 'all' }, cls: 'btn-ghost' },
+            { label: '🔥 Chaotic Deck', action: 'reset', payload: { vibe: 'chaotic' }, cls: 'btn-accent' },
+            { label: '😎 Chill Deck', action: 'reset', payload: { vibe: 'chill' }, cls: 'btn-ghost' },
+            { label: '🎲 All Vibes', action: 'reset', payload: { vibe: 'all' }, cls: 'btn-ghost' },
           ],
           chaos_roulette: [
             { label: '🎡 SPIN THE WHEEL!', action: 'spin', payload: {}, cls: 'btn-accent btn-lg' },
