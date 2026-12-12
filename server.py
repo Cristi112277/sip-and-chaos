@@ -618,6 +618,24 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
                 self._send_json(build_full_state())
                 return
 
+            if path == "/api/minigame/start":
+                engine.start_minigame(str(body.get("game_id", "")))
+                self._send_json(build_full_state())
+                return
+
+            if path == "/api/minigame/action":
+                engine.minigame_action(
+                    str(body.get("action", "")),
+                    body.get("payload") if isinstance(body.get("payload"), dict) else {},
+                )
+                self._send_json(build_full_state())
+                return
+
+            if path == "/api/minigame/stop":
+                engine.stop_minigame()
+                self._send_json(build_full_state())
+                return
+
             if path == "/api/tunnel/start":
                 provider = str(body.get("provider", "auto"))
                 status = tunnel.start(SERVER_PORT, provider=provider)

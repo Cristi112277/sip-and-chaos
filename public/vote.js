@@ -193,6 +193,13 @@
     }
   }
 
+  function formatMMSS(sec) {
+    const s = Math.max(0, Math.ceil(sec));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  }
+
   function tick() {
     if (latestState && latestState.current_round && latestState.current_round.vote) {
       const r = latestState.current_round;
@@ -200,11 +207,12 @@
       const now = serverNow();
       if (vote.status === 'open') {
         const rem = Math.max(0, vote.closes_at - now);
-        pollTimer.textContent = `${Math.ceil(rem)}s`;
+        pollTimer.textContent = formatMMSS(rem);
         const frac = vote.duration_seconds > 0 ? (rem / vote.duration_seconds) * 100 : 0;
         pollTimeFill.style.width = `${Math.min(100, Math.max(0, frac))}%`;
       } else {
-        pollTimer.textContent = 'DONE';
+        const remRes = typeof r.display_until === 'number' ? Math.max(0, Math.ceil(r.display_until - now)) : 0;
+        pollTimer.textContent = remRes > 0 ? `RESULTS • ${remRes}s` : 'DONE';
         pollTimeFill.style.width = '0%';
         if (typeof r.display_until === 'number' && now >= r.display_until) {
           renderState(latestState);

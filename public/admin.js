@@ -108,7 +108,15 @@
   const setMaxSec = document.getElementById('set-max-sec');
   const setDisplayDuration = document.getElementById('set-display-duration');
   const setVoteDuration = document.getElementById('set-vote-duration');
+  const setVoteResult = document.getElementById('set-vote-result');
   const setEventChance = document.getElementById('set-event-chance');
+
+  const mgActivePanel = document.getElementById('mg-active-panel');
+  const mgAdminTitle = document.getElementById('mg-admin-title');
+  const mgAdminSummary = document.getElementById('mg-admin-summary');
+  const mgAdminControls = document.getElementById('mg-admin-controls');
+  const mgCatalogGrid = document.getElementById('mg-catalog-grid');
+  const btnMgStop = document.getElementById('btn-mg-stop');
   const eventChanceVal = document.getElementById('event-chance-val');
   const setAvoidRepeat = document.getElementById('set-avoid-repeat');
   const setShowCountdown = document.getElementById('set-show-countdown');
@@ -419,6 +427,23 @@
     });
   });
 
+  document.querySelectorAll('[data-vote-res]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (setVoteResult) setVoteResult.value = String(parseInt(btn.dataset.voteRes, 10));
+    });
+  });
+
+  if (btnMgStop) {
+    btnMgStop.addEventListener('click', async () => {
+      try {
+        await api('/api/minigame/stop', { method: 'POST' });
+        toast('Returned TV to Sip & Chaos!');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  }
+
   settingsForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const mode = document.querySelector('input[name="interval_mode"]:checked')?.value || 'fixed';
@@ -436,7 +461,8 @@
           interval_min_seconds: Math.max(5, minTotal),
           interval_max_seconds: Math.max(5, maxTotal),
           display_duration_seconds: Math.max(0, parseInt(setDisplayDuration.value, 10) || 0),
-          vote_duration_seconds: Math.max(15, parseInt(setVoteDuration.value, 10) || 60),
+          vote_duration_seconds: Math.max(15, parseInt(setVoteDuration.value, 10) || 90),
+          vote_result_seconds: Math.max(5, parseInt(setVoteResult?.value, 10) || 30),
           event_chance: parseInt(setEventChance.value, 10),
           avoid_back_to_back: setAvoidRepeat.checked,
           show_countdown: setShowCountdown.checked,
@@ -529,7 +555,8 @@
     setMaxSec.value = String(hi % 60);
 
     setDisplayDuration.value = String(s.display_duration_seconds ?? 15);
-    setVoteDuration.value = String(s.vote_duration_seconds ?? 60);
+    setVoteDuration.value = String(s.vote_duration_seconds ?? 90);
+    if (setVoteResult) setVoteResult.value = String(s.vote_result_seconds ?? 30);
     setEventChance.value = String(s.event_chance ?? 40);
     eventChanceVal.textContent = `${s.event_chance ?? 40}%`;
     setAvoidRepeat.checked = s.avoid_back_to_back !== false;
@@ -755,6 +782,95 @@
         }
       });
     });
+
+    // Render Mini-Games Catalog & Active Controller
+    if (mgCatalogGrid) {
+      const catalog = state.mini_games_catalog || [];
+      const activeMg = state.active_minigame;
+      mgCatalogGrid.innerHTML = catalog
+        .map(
+          (g) => `
+          <div class="panel" style="background: var(--panel-alt);">
+            <div class="row-between mb-sm">
+              <h3>${escapeHtml(g.icon || '🎮')} ${escapeHtml(g.name)}</h3>
+              <button class="btn btn-xs ${activeMg && activeMg.game_id === g.id ? 'btn-success' : 'btn-primary'} js-launch-mg" data-id="${escapeHtml(g.id)}">
+                ${activeMg && activeMg.game_id === g.id ? '● Active' : '▶ Launch on TV'}
+              </button>
+            </div>
+            <p class="muted-sm">${escapeHtml(g.description || '')}</p>
+          </div>`
+        )
+        .join('');
+
+      mgCatalogGrid.querySelectorAll('.js-launch-mg').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            await api('/api/minigame/start', { method: 'POST', body: { game_id: btn.dataset.id } });
+            toast('Mini-game launched on TV!');
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      });
+
+      if (activeMg && mgActivePanel) {
+        mgActivePanel.classList.remove('hidden');
+        mgAdminTitle.textContent = `${activeMg.icon || '🎮'} ${activeMg.name}`;
+        mgAdminSummary.textContent =
+          activeMg.current_prompt ||
+          activeMg.current_rule?.title ||
+          activeMg.last_spin?.prompt ||
+          activeMg.message ||
+          'Live on TV!';
+
+        const ACTION_BTNS = {
+          higher_or_lower: [
+            { label: '▲ Higher', action: 'guess', payload: { guess: 'higher' }, cls: 'btn-success' },
+            { label: '= Same', action: 'guess', payload: { guess: 'same' }, cls: 'btn-accent' },
+            { label: '▼ Lower', action: 'guess', payload: { guess: 'lower' }, cls: 'btn-warning' },
+            { label: '💰 Cash Out', action: 'cash_out', payload: {}, cls: 'btn-primary' },
+            { label: '➡ Next Turn', action: 'next_turn', payload: {}, cls: 'btn-ghost' },
+            { label: '🔄 Reset Deck', action: 'reset', payload: {}, cls: 'btn-ghost' },
+          ],
+          kings_cup: [
+            { label: '🃏 Draw Next Card', action: 'draw', payload: {}, cls: 'btn-primary btn-lg' },
+            { label: '🔄 New Deck', action: 'reset', payload: {}, cls: 'btn-ghost' },
+          ],
+          never_have_i_ever: [
+            { label: '➡ Next Confession', action: 'next', payload: {}, cls: 'btn-primary btn-lg' },
+            { label: '🔥 Chaotic Only', action: 'set_vibe', payload: { vibe: 'chaotic' }, cls: 'btn-accent' },
+            { label: '😎 Chill Only', action: 'set_vibe', payload: { vibe: 'chill' }, cls: 'btn-ghost' },
+            { label: '🎲 All Vibes', action: 'set_vibe', payload: { vibe: 'all' }, cls: 'btn-ghost' },
+          ],
+          chaos_roulette: [
+            { label: '🎡 SPIN THE WHEEL!', action: 'spin', payload: {}, cls: 'btn-accent btn-lg' },
+            { label: '🔄 Reset Stats', action: 'reset', payload: {}, cls: 'btn-ghost' },
+          ],
+        };
+
+        const defs = ACTION_BTNS[activeMg.game_id] || [];
+        mgAdminControls.innerHTML = '';
+        defs.forEach((d) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = `btn ${d.cls}`;
+          b.textContent = d.label;
+          b.addEventListener('click', async () => {
+            try {
+              await api('/api/minigame/action', {
+                method: 'POST',
+                body: { action: d.action, payload: d.payload },
+              });
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          });
+          mgAdminControls.appendChild(b);
+        });
+      } else if (mgActivePanel) {
+        mgActivePanel.classList.add('hidden');
+      }
+    }
 
     // Render History
     const history = state.history || [];

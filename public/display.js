@@ -144,6 +144,10 @@
   const viewLobby = document.getElementById('view-lobby');
   const viewWaiting = document.getElementById('view-waiting');
   const viewRound = document.getElementById('view-round');
+  const viewMinigame = document.getElementById('view-minigame');
+  const mgBadge = document.getElementById('mg-badge');
+  const mgSubbadge = document.getElementById('mg-subbadge');
+  const mgStageBody = document.getElementById('mg-stage-body');
 
   const waitingEyebrow = document.getElementById('waiting-eyebrow');
   const waitingTitle = document.getElementById('waiting-title');
@@ -352,6 +356,89 @@
     document.body.className = `theme-${category || 'idle'}`;
   }
 
+  let lastMinigameRenderKey = '';
+
+  function renderPlayingCard(card) {
+    if (!card) {
+      return `<div class="playing-card back">🃏</div>`;
+    }
+    const isRed = card.suit === '♥' || card.suit === '♦' || card.color === 'red';
+    return `
+      <div class="playing-card ${isRed ? 'red' : ''}">
+        <div class="card-rank">${escapeHtml(card.rank || '?')}</div>
+        <div class="card-suit">${escapeHtml(card.suit || '')}</div>
+      </div>`;
+  }
+
+  function renderMinigame(mg) {
+    currentVisualMode = 'minigame';
+    setTheme(mg.game_id === 'chaos_roulette' ? 'chaos' : mg.game_id === 'kings_cup' ? 'social' : mg.game_id === 'never_have_i_ever' ? 'duel' : 'music');
+    viewLobby.classList.add('hidden');
+    viewWaiting.classList.add('hidden');
+    viewRound.classList.add('hidden');
+    if (viewMinigame) viewMinigame.classList.remove('hidden');
+
+    if (mgBadge) mgBadge.textContent = `${mg.icon || '🎮'} ${mg.name || 'MINI-GAME'}`;
+    if (mgSubbadge) mgSubbadge.textContent = (mg.phase || 'LIVE').toUpperCase();
+
+    const renderKey = JSON.stringify([mg.game_id, mg.phase, mg.current_card, mg.current_prompt, mg.spin_count, mg.cards_drawn, mg.cards_played, mg.message]);
+    if (renderKey !== lastMinigameRenderKey && viewMinigame) {
+      lastMinigameRenderKey = renderKey;
+      viewMinigame.classList.remove('pop-in');
+      void viewMinigame.offsetWidth;
+      viewMinigame.classList.add('pop-in');
+      playSoloChime();
+    }
+
+    if (!mgStageBody) return;
+    if (mg.game_id === 'higher_or_lower') {
+      mgStageBody.innerHTML = `
+        <div class="mg-player-pill">🎯 ${escapeHtml(mg.current_player || 'Next Player')}</div>
+        ${renderPlayingCard(mg.current_card)}
+        <div class="mg-stats-row">
+          <div class="mg-stat">🔥 Streak: ${mg.streak || 0}</div>
+          <div class="mg-stat">🍺 Pot: ${mg.pot_sips || 1} sips</div>
+          <div class="mg-stat">🃏 Left: ${mg.cards_remaining ?? 52}</div>
+        </div>
+        <div class="mg-message-box">${escapeHtml(mg.message || 'Guess Higher, Lower, or Same!')}</div>
+      `;
+    } else if (mg.game_id === 'kings_cup') {
+      const kings = Number(mg.kings_drawn || 0);
+      const crowns = '👑'.repeat(kings) + '⚪'.repeat(Math.max(0, 4 - kings));
+      const ruleTitle = mg.current_rule?.title || 'DRAW A CARD';
+      const ruleDesc = mg.current_rule?.description || mg.message || 'Host draws the next card!';
+      mgStageBody.innerHTML = `
+        <div class="mg-player-pill">👑 ${escapeHtml(mg.current_player || 'Next Drawer')} • Kings: ${crowns} (${kings}/4)</div>
+        ${renderPlayingCard(mg.current_card)}
+        <h2 class="mg-prompt-big">${escapeHtml(ruleTitle)}</h2>
+        <div class="mg-message-box">${escapeHtml(ruleDesc)}</div>
+        <div class="mg-stats-row">
+          <div class="mg-stat">🃏 Cards Left: ${mg.cards_remaining ?? 52}</div>
+          ${mg.thumb_master ? `<div class="mg-stat">👍 Thumb Master: ${escapeHtml(mg.thumb_master)}</div>` : ''}
+        </div>
+      `;
+    } else if (mg.game_id === 'never_have_i_ever') {
+      mgStageBody.innerHTML = `
+        <div class="mg-player-pill">🙊 ${escapeHtml((mg.current_vibe || mg.vibe_filter || 'ALL').toUpperCase())} • #${mg.prompts_seen || 0}</div>
+        <h2 class="mg-prompt-big">${escapeHtml(mg.current_prompt || 'Ready for the first confession...')}</h2>
+        <div class="mg-message-box">If you HAVE done it — take a sip! 🍺</div>
+      `;
+    } else if (mg.game_id === 'chaos_roulette') {
+      const spin = mg.last_spin;
+      const segs = mg.wheel_segments || [];
+      mgStageBody.innerHTML = `
+        <div class="roulette-result-box">
+          <div class="round-icon">${escapeHtml(spin?.icon || '🎡')}</div>
+          <h2 class="mg-prompt-big">${escapeHtml(spin ? spin.label : 'READY TO SPIN!')}</h2>
+          <div class="mg-message-box" style="margin: 12px auto 0;">${escapeHtml(spin?.prompt || mg.message || 'Hit Spin in Admin!')}</div>
+        </div>
+        <div class="roulette-slices">
+          ${segs.map((s) => `<span class="roulette-slice ${spin && spin.segment_id === s.id ? 'active' : ''}">${escapeHtml(s.icon || '')} ${escapeHtml(s.label)}</span>`).join('')}
+        </div>
+      `;
+    }
+  }
+
   function renderState(state) {
     latestState = state;
     if (typeof state.server_time === 'number') {
@@ -362,6 +449,19 @@
     partyTitleEl.textContent = title;
     document.title = `${title} — Party Display`;
     syncQrWidgets(state);
+
+    // If a Mini-Game is active, show the dedicated Mini-Game stage!
+    if (state.active_minigame) {
+      statusPill.className = 'status-pill running';
+      statusPill.textContent = 'MINI-GAME';
+      curseBanner.classList.add('hidden');
+      countdownWrap.classList.add('hidden');
+      surpriseWrap.classList.add('hidden');
+      if (cornerQrDock) cornerQrDock.classList.add('hidden');
+      renderMinigame(state.active_minigame);
+      return;
+    }
+    if (viewMinigame) viewMinigame.classList.add('hidden');
 
     // Status Pill
     statusPill.className = 'status-pill';
@@ -587,13 +687,41 @@
         }
       }
 
-      // 2b. Live voting countdown
+      // 2b. Live voting countdown (MM:SS for 1:30 vote + 30s results)
       if (currentVisualMode === 'round' && r && r.vote && tvVoteCountdown) {
         if (r.vote.status === 'open') {
           const rem = Math.max(0, r.vote.closes_at - now);
-          tvVoteCountdown.textContent = `${Math.ceil(rem)}s`;
+          tvVoteCountdown.textContent = formatMMSS(rem);
+        } else if (typeof r.display_until === 'number') {
+          const remRes = Math.max(0, Math.ceil(r.display_until - now));
+          tvVoteCountdown.textContent = `RESULTS • ${remRes}s`;
         } else {
           tvVoteCountdown.textContent = 'CLOSED';
+        }
+      }
+
+      // 2c. Slow auto-scroll on vote leaderboard when more voters/players than visible
+      if (currentVisualMode === 'round' && r && r.vote && tvVoteBars) {
+        const maxScroll = tvVoteBars.scrollHeight - tvVoteBars.clientHeight;
+        if (maxScroll > 6) {
+          if (!tvVoteBars._scrollState) {
+            tvVoteBars._scrollState = { pos: 0, pauseUntil: performance.now() + 1800, lastTs: performance.now() };
+          }
+          const st = tvVoteBars._scrollState;
+          const nowPerf = performance.now();
+          const dt = Math.min(0.1, (nowPerf - st.lastTs) / 1000);
+          st.lastTs = nowPerf;
+          if (nowPerf >= st.pauseUntil) {
+            st.pos += 24 * dt; // smooth 24 px/sec downward glide
+            if (st.pos >= maxScroll) {
+              st.pos = maxScroll;
+              tvVoteBars.scrollTop = st.pos;
+              st.pos = 0;
+              st.pauseUntil = nowPerf + 2200; // pause at bottom before looping to top
+            } else {
+              tvVoteBars.scrollTop = st.pos;
+            }
+          }
         }
       }
 

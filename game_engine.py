@@ -6,9 +6,21 @@ import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional
 
+from games import NON_CRINGE_EVENTS, UPGRADED_MOST_LIKELY_PROMPTS, create_mini_game, list_mini_games
+
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 STATE_FILE = os.path.join(DATA_DIR, "state.json")
+
+RETIRED_CRINGE_IDS = {
+    "evt-dance-solo",
+    "evt-dance-duel",
+    "evt-vote-dance-off",
+    "evt-copycat-vibe",
+    "evt-air-instrument",
+    "evt-lyric-belt",
+    "evt-freeze-dance",
+}
 
 COLORS = [
     "BLACK",
@@ -32,298 +44,9 @@ SOLO_CALLOUTS = [
     "Don't be shy — take a sip!",
 ]
 
-MOST_LIKELY_PROMPTS = [
-    "steal the AUX cord tonight",
-    "still be dancing at 4 AM",
-    "lose their phone before midnight",
-    "sing the wrong lyrics with 100% confidence",
-    "text their ex after one more drink",
-    "do an Irish exit (leave without saying goodbye)",
-    "order 3 AM food for the whole room",
-    "start a dance circle tonight",
-    "spill their drink first",
-    "fall asleep first tonight",
-]
+MOST_LIKELY_PROMPTS = list(UPGRADED_MOST_LIKELY_PROMPTS)
 
-DEFAULT_EVENTS: List[Dict[str, Any]] = [
-    {
-        "id": "evt-touch-tag",
-        "title": "CONTAGION TAG!",
-        "category": "action",
-        "icon": "⚡",
-        "description": "{player} — everyone you touch in the next 5 seconds HAS TO DRINK!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 3,
-        "action_seconds": 5,
-    },
-    {
-        "id": "evt-vote-victim",
-        "title": "DEMOCRACY DRINK!",
-        "category": "vote",
-        "icon": "🗳️",
-        "description": "VOTE ON YOUR PHONE! Whoever gets the most votes drinks 1 SHOT for EVERY vote they receive!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 0,
-        "action_seconds": 0,
-        "vote_mode": "players",
-        "vote_seconds": 60,
-        "verdict_type": "shots_per_vote",
-    },
-    {
-        "id": "evt-vote-most-likely",
-        "title": "MOST LIKELY TO...",
-        "category": "vote",
-        "icon": "🏆",
-        "description": "VOTE ON YOUR PHONE! Who is most likely to {prompt}?",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 0,
-        "action_seconds": 0,
-        "vote_mode": "players",
-        "vote_seconds": 22,
-        "verdict_type": "most_votes_drinks",
-    },
-    {
-        "id": "evt-vote-track",
-        "title": "AUX COURT: BANGER OR SKIP?",
-        "category": "vote",
-        "icon": "🎧",
-        "description": "Vote on the track playing right now! If SKIP IT wins, {player} takes 2 sips!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 0,
-        "action_seconds": 0,
-        "vote_mode": "binary",
-        "vote_options": ["🔥 BANGER!", "⏭️ SKIP IT!"],
-        "vote_seconds": 18,
-        "verdict_type": "track_verdict",
-    },
-    {
-        "id": "evt-vote-dance-off",
-        "title": "CROWD-JUDGED DANCE-OFF!",
-        "category": "vote",
-        "icon": "🕺",
-        "description": "{player} vs {player2} — DANCE! Crowd votes who WON on their phones — LOSER takes 2 sips!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 0,
-        "action_seconds": 0,
-        "vote_mode": "duel",
-        "vote_seconds": 22,
-        "verdict_type": "least_votes_drinks",
-    },
-    {
-        "id": "evt-name-song",
-        "title": "NAME THIS TRACK!",
-        "category": "music",
-        "icon": "🎵",
-        "description": "{player} has 8 seconds to name the song or artist playing right now! Wrong or too slow = 2 sips!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 3,
-        "action_seconds": 8,
-    },
-    {
-        "id": "evt-dance-solo",
-        "title": "MAIN CHARACTER SOLO",
-        "category": "music",
-        "icon": "💃",
-        "description": "{player} — hit a dance move to this track for 8 seconds! Refuse (or weak move) = 2 sips!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 3,
-        "action_seconds": 8,
-    },
-    {
-        "id": "evt-dance-duel",
-        "title": "1v1 DANCE-OFF!",
-        "category": "music",
-        "icon": "🕺",
-        "description": "{player} vs {player2} — 10-second dance battle to the music! Room points at the loser — loser drinks twice!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 3,
-        "action_seconds": 10,
-    },
-    {
-        "id": "evt-freeze-dance",
-        "title": "FREEZE ON THE BEAT!",
-        "category": "music",
-        "icon": "🧊",
-        "description": "FREEZE mid-move for 5 seconds! First person to move, dance, or laugh drinks! ({player} is the judge)",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 3,
-        "action_seconds": 5,
-    },
-    {
-        "id": "evt-beat-drop",
-        "title": "DRINK ON THE DROP!",
-        "category": "music",
-        "icon": "🔊",
-        "description": "Hold your drinks up! On the next chorus or beat drop — EVERYBODY DRINKS together!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 0,
-        "action_seconds": 0,
-    },
-    {
-        "id": "evt-air-instrument",
-        "title": "AIR BAND!",
-        "category": "music",
-        "icon": "🎸",
-        "description": "Play air guitar, air drums, or DJ decks to the music NOW! Last person jamming drinks!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 2,
-        "action_seconds": 5,
-    },
-    {
-        "id": "evt-aux-lord",
-        "title": "AUX CROWN",
-        "category": "music",
-        "icon": "🎧",
-        "description": "{player} wins the AUX! Queue the next track — OR take 2 sips to pass the DJ crown to {player2}!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 0,
-        "action_seconds": 0,
-    },
-    {
-        "id": "evt-lyric-belt",
-        "title": "SING IT LOUD!",
-        "category": "music",
-        "icon": "🎤",
-        "description": "{player} — belt out the next line of the song playing right now! Chicken out = take 2 sips!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 0,
-        "action_seconds": 0,
-    },
-    {
-        "id": "evt-copycat-vibe",
-        "title": "MIRROR DANCE",
-        "category": "music",
-        "icon": "👯",
-        "description": "{player} hits a move and {player2} MUST copy it to the beat! Fail to match the vibe = both drink!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 3,
-        "action_seconds": 7,
-    },
-    {
-        "id": "evt-everyone",
-        "title": "SOCIAL! EVERYBODY DRINKS",
-        "category": "social",
-        "icon": "🍻",
-        "description": "Clink glasses with someone nearby! Every single person in the room takes a drink!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 0,
-        "action_seconds": 0,
-    },
-    {
-        "id": "evt-hands-up",
-        "title": "RAVE HANDS UP!",
-        "category": "action",
-        "icon": "🙌",
-        "description": "PUT BOTH HANDS IN THE AIR! Last person to get their hands up drinks!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 1,
-        "action_seconds": 4,
-    },
-    {
-        "id": "evt-hot-potato",
-        "title": "HOT POTATO!",
-        "category": "action",
-        "icon": "🔥",
-        "description": "{player} grabs the nearest safe object and passes it to the beat! Whoever holds it at 0 drinks!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 3,
-        "action_seconds": 10,
-    },
-    {
-        "id": "evt-sniper",
-        "title": "THE SNIPER",
-        "category": "duel",
-        "icon": "🎯",
-        "description": "{player} points at ANYONE in the room — that person takes 2 sips!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 0,
-        "action_seconds": 0,
-    },
-    {
-        "id": "evt-drinking-buddy",
-        "title": "EYE CONTACT CHEERS",
-        "category": "duel",
-        "icon": "👀",
-        "description": "{player} & {player2} — find each other, lock eyes, clink glasses, and drink together!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 0,
-        "action_seconds": 0,
-    },
-    {
-        "id": "evt-phone-police",
-        "title": "PHONE POLICE",
-        "category": "chaos",
-        "icon": "📱",
-        "description": "Caught scrolling your phone instead of vibing to the music? Take 2 sips right now!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 0,
-        "action_seconds": 0,
-    },
-    {
-        "id": "evt-neighbors",
-        "title": "COLLATERAL DAMAGE",
-        "category": "chaos",
-        "icon": "💥",
-        "description": "The two people standing or sitting closest to {player} right now MUST drink!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 0,
-        "action_seconds": 0,
-    },
-    {
-        "id": "evt-mirror-curse",
-        "title": "MIRROR CURSE",
-        "category": "curse",
-        "icon": "🪞",
-        "description": "Until the next curse: whenever {player} drinks, {player2} MUST drink too!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 0,
-        "action_seconds": 0,
-    },
-    {
-        "id": "evt-color-raid",
-        "title": "DRESS CODE RAID",
-        "category": "social",
-        "icon": "👕",
-        "description": "Everyone currently wearing {color} must take a sip!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 0,
-        "action_seconds": 0,
-    },
-    {
-        "id": "evt-nose-goes",
-        "title": "NOSE GOES!",
-        "category": "action",
-        "icon": "👃",
-        "description": "Touch your nose NOW! Last person to touch their nose drinks!",
-        "enabled": True,
-        "builtin": True,
-        "prep_seconds": 1,
-        "action_seconds": 4,
-    },
-]
+DEFAULT_EVENTS: List[Dict[str, Any]] = [dict(e) for e in NON_CRINGE_EVENTS]
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "party_title": "SIP & CHAOS",
@@ -332,7 +55,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "interval_min_seconds": 120,  # 2 minutes
     "interval_max_seconds": 300,  # 5 minutes
     "display_duration_seconds": 15,  # seconds to show round before waiting screen (0 = keep until next)
-    "vote_duration_seconds": 60,  # generous 60s window for everyone to scan QR & vote
+    "vote_duration_seconds": 90,  # 1m 30s voting window
+    "vote_result_seconds": 30,  # 30s verdict display so everyone sees the results
     "event_chance": 40,  # 0..100 percent
     "avoid_back_to_back": True,
     "show_countdown": True,
@@ -377,6 +101,7 @@ class GameEngine:
         self.history: List[Dict[str, Any]] = []
         self._votes_by_voter: Dict[str, str] = {}  # voter_id -> option_id for current round
         self._votes_by_fp: Dict[str, str] = {}  # ip+device fingerprint hash -> option_id for current round
+        self._active_minigame: Any = None
 
         self._load_state()
         self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -398,21 +123,27 @@ class GameEngine:
             if isinstance(data.get("settings"), dict):
                 merged = dict(DEFAULT_SETTINGS)
                 merged.update(data["settings"])
+                # Upgrade older 60s default to the new 90s voting window
+                if data["settings"].get("vote_duration_seconds") == 60 and "vote_result_seconds" not in data["settings"]:
+                    merged["vote_duration_seconds"] = 90
                 self.settings = merged
             if isinstance(data.get("events"), list) and len(data["events"]) > 0:
-                # Merge any newly added built-ins and refresh Democracy Drink rule cleanly
-                default_map = {e["id"]: e for e in DEFAULT_EVENTS}
-                existing_ids = {e.get("id") for e in data["events"]}
-                loaded_events = list(data["events"])
-                for evt in loaded_events:
-                    if evt.get("id") == "evt-vote-victim" and evt.get("verdict_type") == "most_votes_drinks":
-                        evt["description"] = default_map["evt-vote-victim"]["description"]
-                        evt["verdict_type"] = "shots_per_vote"
-                        evt["vote_seconds"] = 60
-                for default_evt in DEFAULT_EVENTS:
-                    if default_evt["id"] not in existing_ids:
-                        loaded_events.append(dict(default_evt))
-                self.events = loaded_events
+                # Preserve enabled flags on kept built-ins, drop retired cringe built-ins,
+                # keep user custom events, and add all new non-cringe built-in events
+                default_map = {e["id"]: dict(e) for e in DEFAULT_EVENTS}
+                saved_enabled = {e.get("id"): bool(e.get("enabled", True)) for e in data["events"]}
+                custom_events = [e for e in data["events"] if not e.get("builtin", True)]
+
+                refreshed: List[Dict[str, Any]] = []
+                for evt in DEFAULT_EVENTS:
+                    item = dict(evt)
+                    if item["id"] in saved_enabled:
+                        item["enabled"] = saved_enabled[item["id"]]
+                    refreshed.append(item)
+                for ce in custom_events:
+                    if ce.get("id") not in default_map and ce.get("id") not in RETIRED_CRINGE_IDS:
+                        refreshed.append(ce)
+                self.events = refreshed
             if isinstance(data.get("history"), list):
                 self.history = data["history"][:30]
             self.round_counter = int(data.get("round_counter", 0))
@@ -591,6 +322,8 @@ class GameEngine:
                 "next_trigger_at": self.next_trigger_at,
                 "remaining_seconds": remaining,
                 "history": list(self.history[:25]),
+                "mini_games_catalog": list_mini_games(),
+                "active_minigame": self._active_minigame.get_state() if self._active_minigame else None,
             }
 
     # ------------------------------------------------------------------
@@ -719,12 +452,13 @@ class GameEngine:
                 and self._vote_timer_extended_round_id != r.get("id")
             ):
                 now = time.time()
-                dur = int(r["vote"].get("duration_seconds", 20))
+                dur = int(r["vote"].get("duration_seconds", 90))
+                res_dur = max(5, int(self.settings.get("vote_result_seconds", 30)))
                 old_close = float(r["vote"].get("closes_at", now))
                 new_close = now + dur
                 delta = max(0.0, new_close - old_close)
                 r["vote"]["closes_at"] = new_close
-                r["display_until"] = new_close + 10.0
+                r["display_until"] = new_close + res_dur
                 if self.next_trigger_at is not None and delta > 0:
                     self.next_trigger_at += delta
                 self._vote_timer_extended_round_id = r.get("id")
@@ -815,7 +549,7 @@ class GameEngine:
             self._votes_by_voter = {}
             self._votes_by_fp = {}
             if vote_mode:
-                vote_sec = max(15, int(self.settings.get("vote_duration_seconds", 60)))
+                vote_sec = max(15, int(self.settings.get("vote_duration_seconds", 90)))
                 options: List[Dict[str, Any]] = []
                 if vote_mode == "players":
                     for ap in self._active_players():
@@ -916,7 +650,8 @@ class GameEngine:
             if self.current_round:
                 extra = self.current_round.get("prep_seconds", 0) + self.current_round.get("action_seconds", 0)
                 if isinstance(self.current_round.get("vote"), dict):
-                    extra += int(self.current_round["vote"].get("duration_seconds", 20)) + 8
+                    res_dur = max(5, int(self.settings.get("vote_result_seconds", 30)))
+                    extra += int(self.current_round["vote"].get("duration_seconds", 90)) + res_dur
             self.next_trigger_at = now + interval + extra
         else:
             interval = self._compute_next_interval()
@@ -927,8 +662,9 @@ class GameEngine:
             action_end = self.current_round.get("action_end_at")
             disp_sec = int(self.settings.get("display_duration_seconds", 15))
             if isinstance(vote_data, dict):
-                # Keep visible during voting + 10s verdict reveal (updated on vote close too)
-                self.current_round["display_until"] = vote_data["closes_at"] + 10.0
+                # Keep visible during voting + 30s verdict reveal (updated on vote close too)
+                res_dur = max(5, int(self.settings.get("vote_result_seconds", 30)))
+                self.current_round["display_until"] = vote_data["closes_at"] + res_dur
             elif action_end is not None:
                 # Timed action challenge: linger briefly on "TIME'S UP! DRINK!" then switch to waiting
                 linger = min(5.0, max(2.5, interval * 0.4))
@@ -1059,6 +795,8 @@ class GameEngine:
                 s["display_duration_seconds"] = max(0, min(300, int(updates["display_duration_seconds"])))
             if "vote_duration_seconds" in updates:
                 s["vote_duration_seconds"] = max(15, min(300, int(updates["vote_duration_seconds"])))
+            if "vote_result_seconds" in updates:
+                s["vote_result_seconds"] = max(5, min(120, int(updates["vote_result_seconds"])))
             if "event_chance" in updates:
                 s["event_chance"] = max(0, min(100, int(updates["event_chance"])))
             if "avoid_back_to_back" in updates:
@@ -1293,6 +1031,25 @@ class GameEngine:
                 vote["result_text"] = f"🏆 {win_names} WINS! {lose_names} takes 2 sips!"
                 for l in losers:
                     self._bump_player_drink(l.get("player_id"))
+        elif verdict_type == "mercy_or_chaos":
+            c0 = counts.get("opt-0", 0)
+            c1 = counts.get("opt-1", 0)
+            target_name = vote.get("dj_player_name", "Someone")
+            target_id = vote.get("dj_player_id")
+            if c1 > c0:
+                vote["winners"] = [options[1]["label"]]
+                vote["result_text"] = "😈 CHAOS WINS! THE ENTIRE ROOM TAKES 2 SIPS!"
+                for p in self._active_players():
+                    p["drinks"] = int(p.get("drinks", 0)) + 2
+            elif c0 > c1:
+                vote["winners"] = [options[0]["label"]]
+                vote["result_text"] = f"😇 MERCY WINS! Only {target_name} takes 1 sip!"
+                self._bump_player_drink(target_id, amount=1)
+            else:
+                vote["winners"] = [o["label"] for o in options]
+                vote["result_text"] = f"⚖️ SPLIT VOTE! {target_name} takes 2 sips and everyone else takes 1!"
+                for p in self._active_players():
+                    p["drinks"] = int(p.get("drinks", 0)) + (2 if p["id"] == target_id else 1)
         elif verdict_type == "shots_per_vote":
             max_c = max(counts.values())
             top = [o for o in options if counts.get(o["id"], 0) == max_c]
@@ -1317,10 +1074,45 @@ class GameEngine:
             for o in top:
                 self._bump_player_drink(o.get("player_id"))
 
-        # Show the verdict clearly on TV for 10 seconds before going to Waiting Screen
-        self.current_round["display_until"] = now + 10.0
+        # Show the verdict clearly on TV for 30s (configurable) before going to Waiting Screen
+        res_dur = max(5, int(self.settings.get("vote_result_seconds", 30)))
+        self.current_round["display_until"] = now + res_dur
         if self.history and self.history[0].get("id") == self.current_round.get("id"):
             self.history[0] = dict(self.current_round)
+
+    # ------------------------------------------------------------------
+    # Mini-Games Controller
+    # ------------------------------------------------------------------
+    def start_minigame(self, game_id: str) -> Dict[str, Any]:
+        with self._lock:
+            players = self._active_players()
+            if not players:
+                raise ValueError("Add at least one active player first.")
+            mg = create_mini_game(game_id)
+            mg.reset(players)
+            # Kick off initial deal / draw / prompt for immediate TV display
+            if game_id == "higher_or_lower":
+                pass
+            elif game_id == "never_have_i_ever":
+                mg.action("next", {}, players)
+            self._active_minigame = mg
+        self._emit_change()
+        return self.get_public_state()
+
+    def minigame_action(self, action_name: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        with self._lock:
+            if not self._active_minigame:
+                raise ValueError("No mini-game is currently active.")
+            players = self._active_players()
+            self._active_minigame.action(action_name, payload or {}, players)
+        self._emit_change()
+        return self.get_public_state()
+
+    def stop_minigame(self) -> Dict[str, Any]:
+        with self._lock:
+            self._active_minigame = None
+        self._emit_change()
+        return self.get_public_state()
 
     def _bump_player_drink(self, player_id: Optional[str], amount: int = 1) -> None:
         if not player_id:
