@@ -217,6 +217,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "interval_seconds": 180,  # 3 minutes default
     "interval_min_seconds": 120,  # 2 minutes
     "interval_max_seconds": 300,  # 5 minutes
+    "display_duration_seconds": 15,  # seconds to show round before waiting screen (0 = keep until next)
     "event_chance": 40,  # 0..100 percent
     "avoid_back_to_back": True,
     "show_countdown": True,
@@ -620,11 +621,31 @@ class GameEngine:
         self.history = self.history[:30]
 
         if self.status == "running":
-            # Add prep + action seconds so a short interval doesn't cut off a 5-second challenge!
+            interval = self._compute_next_interval()
             extra = 0
             if self.current_round:
                 extra = self.current_round.get("prep_seconds", 0) + self.current_round.get("action_seconds", 0)
-            self.next_trigger_at = now + self._compute_next_interval() + extra
+            self.next_trigger_at = now + interval + extra
+        else:
+            interval = self._compute_next_interval()
+
+        # Compute when the TV should transition from the event card to the Waiting Screen
+        if self.current_round:
+            action_end = self.current_round.get("action_end_at")
+            disp_sec = int(self.settings.get("display_duration_seconds", 15))
+            if action_end is not None:
+                # Timed action challenge: linger briefly on "TIME'S UP! DRINK!" then switch to waiting
+                linger = min(5.0, max(2.5, interval * 0.4))
+                self.current_round["display_until"] = action_end + linger
+            elif disp_sec > 0:
+                dur = min(float(disp_sec), max(4.0, interval * 0.65))
+                self.current_round["display_until"] = now + dur
+            else:
+                self.current_round["display_until"] = None
+
+        # Keep history synced with the finalized round object
+        if self.history and self.current_round:
+            self.history[0] = dict(self.current_round)
 
     # ------------------------------------------------------------------
     # Players CRUD
@@ -726,6 +747,8 @@ class GameEngine:
                 s["interval_max_seconds"] = max(5, min(3600, int(updates["interval_max_seconds"])))
             if s["interval_max_seconds"] < s["interval_min_seconds"]:
                 s["interval_max_seconds"] = s["interval_min_seconds"]
+            if "display_duration_seconds" in updates:
+                s["display_duration_seconds"] = max(0, min(300, int(updates["display_duration_seconds"])))
             if "event_chance" in updates:
                 s["event_chance"] = max(0, min(100, int(updates["event_chance"])))
             if "avoid_back_to_back" in updates:
@@ -824,5 +847,17 @@ class GameEngine:
         with self._lock:
             self.active_curse = None
             self._save_state()
+        self._emit_change()
+        return self.get_public_state()
+
+    def finish_current_round(self) -> Dict[str, Any]:
+        """Immediately transition TV display from current round to the waiting screen."""
+        with self._lock:
+            if self.current_round is not None:
+                now = time.time()
+                self.current_round["display_until"] = now
+                if self.current_round.get("action_end_at") and self.current_round["action_end_at"] > now:
+                    self.current_round["action_end_at"] = now
+                self._save_state()
         self._emit_change()
         return self.get_public_state()

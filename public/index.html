@@ -83,11 +83,27 @@
         </div>
       </section>
 
-      <!-- Waiting for first round (Running but no round yet) -->
-      <section id="view-waiting" class="card lobby-card hidden">
-        <div class="lobby-icon pulse-slow">⏳</div>
-        <h1 class="lobby-title">GAME STARTED!</h1>
-        <p class="lobby-sub">Keep your drinks close — first callout coming soon...</p>
+      <!-- Waiting Screen (between events / after finishing an event) -->
+      <section id="view-waiting" class="card waiting-card hidden">
+        <div class="radar-wrap" aria-hidden="true">
+          <div class="radar-ring ring-1"></div>
+          <div class="radar-ring ring-2"></div>
+          <div class="radar-core">⏳</div>
+        </div>
+
+        <div class="waiting-eyebrow" id="waiting-eyebrow">STAND BY</div>
+        <h1 class="waiting-title" id="waiting-title">WAITING FOR THE NEXT ONE...</h1>
+
+        <div id="waiting-timer-big" class="waiting-timer-big">03:00</div>
+        <p id="waiting-surprise-text" class="waiting-surprise-text hidden">
+          Surprise mode is ON — stay sharp, it could hit any second!
+        </p>
+
+        <div id="waiting-last-round" class="waiting-last-round hidden">
+          <span class="last-round-label">LAST UP</span>
+          <span id="waiting-last-icon">🍺</span>
+          <span id="waiting-last-text"></span>
+        </div>
       </section>
     </main>
 

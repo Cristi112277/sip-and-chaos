@@ -73,6 +73,7 @@
         <button id="btn-resume" class="btn btn-success btn-lg hidden">▶ Resume</button>
         <button id="btn-trigger-now" class="btn btn-primary" title="Trigger a random player or event immediately">⚡ Trigger Now</button>
         <button id="btn-trigger-event" class="btn btn-accent" title="Force a random event immediately">🎲 Random Event</button>
+        <button id="btn-finish-round" class="btn btn-ghost hidden" title="Finish current event and show the waiting screen">✓ Waiting Screen</button>
         <button id="btn-stop" class="btn btn-danger-outline hidden">⏹ Stop</button>
       </div>
     </section>
@@ -185,6 +186,21 @@
                 </div>
               </div>
             </div>
+          </div>
+
+          <div class="field">
+            <label for="set-display-duration">Show Event Before Waiting Screen</label>
+            <div class="input-unit">
+              <input id="set-display-duration" type="number" min="0" max="300" value="15" />
+              <span>sec (0 = stay)</span>
+            </div>
+            <div class="preset-row">
+              <button type="button" class="chip-btn" data-disp-sec="8">8s</button>
+              <button type="button" class="chip-btn" data-disp-sec="15">15s</button>
+              <button type="button" class="chip-btn" data-disp-sec="30">30s</button>
+              <button type="button" class="chip-btn" data-disp-sec="0">Stay until next</button>
+            </div>
+            <p class="muted-sm">Timed challenges (like 5s Tag) automatically switch to the waiting screen 5s after the timer hits 0.</p>
           </div>
         </div>
 

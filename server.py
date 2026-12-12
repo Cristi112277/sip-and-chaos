@@ -369,6 +369,10 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
                 self._send_json(engine.clear_curse())
                 return
 
+            if path == "/api/game/finish-round":
+                self._send_json(engine.finish_current_round())
+                return
+
             if path == "/api/game/trigger":
                 state = engine.trigger_next_round(
                     force_type=body.get("force_type"),

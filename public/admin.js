@@ -63,6 +63,7 @@
   const btnResume = document.getElementById('btn-resume');
   const btnTriggerNow = document.getElementById('btn-trigger-now');
   const btnTriggerEvent = document.getElementById('btn-trigger-event');
+  const btnFinishRound = document.getElementById('btn-finish-round');
   const btnStop = document.getElementById('btn-stop');
   const btnLogout = document.getElementById('btn-logout');
 
@@ -84,6 +85,7 @@
   const setMinSec = document.getElementById('set-min-sec');
   const setMaxMin = document.getElementById('set-max-min');
   const setMaxSec = document.getElementById('set-max-sec');
+  const setDisplayDuration = document.getElementById('set-display-duration');
   const setEventChance = document.getElementById('set-event-chance');
   const eventChanceVal = document.getElementById('event-chance-val');
   const setAvoidRepeat = document.getElementById('set-avoid-repeat');
@@ -235,6 +237,15 @@
     }
   });
 
+  btnFinishRound.addEventListener('click', async () => {
+    try {
+      await api('/api/game/finish-round', { method: 'POST' });
+      toast('Switched TV to waiting screen.');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
   btnClearCurse.addEventListener('click', async () => {
     try {
       await api('/api/game/clear-curse', { method: 'POST' });
@@ -306,6 +317,12 @@
     });
   });
 
+  document.querySelectorAll('[data-disp-sec]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setDisplayDuration.value = String(parseInt(btn.dataset.dispSec, 10));
+    });
+  });
+
   settingsForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const mode = document.querySelector('input[name="interval_mode"]:checked')?.value || 'fixed';
@@ -322,6 +339,7 @@
           interval_seconds: Math.max(5, fixedTotal),
           interval_min_seconds: Math.max(5, minTotal),
           interval_max_seconds: Math.max(5, maxTotal),
+          display_duration_seconds: Math.max(0, parseInt(setDisplayDuration.value, 10) || 0),
           event_chance: parseInt(setEventChance.value, 10),
           avoid_back_to_back: setAvoidRepeat.checked,
           show_countdown: setShowCountdown.checked,
@@ -412,6 +430,7 @@
     setMaxMin.value = String(Math.floor(hi / 60));
     setMaxSec.value = String(hi % 60);
 
+    setDisplayDuration.value = String(s.display_duration_seconds ?? 15);
     setEventChance.value = String(s.event_chance ?? 40);
     eventChanceVal.textContent = `${s.event_chance ?? 40}%`;
     setAvoidRepeat.checked = s.avoid_back_to_back !== false;
@@ -448,6 +467,7 @@
     btnPause.classList.toggle('hidden', state.status !== 'running');
     btnResume.classList.toggle('hidden', state.status !== 'paused');
     btnStop.classList.toggle('hidden', state.status === 'idle');
+    btnFinishRound.classList.toggle('hidden', state.status === 'idle' || !state.current_round);
 
     // Live Summary
     if (state.status === 'idle') {

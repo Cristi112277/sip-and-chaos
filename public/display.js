@@ -145,6 +145,14 @@
   const viewWaiting = document.getElementById('view-waiting');
   const viewRound = document.getElementById('view-round');
 
+  const waitingEyebrow = document.getElementById('waiting-eyebrow');
+  const waitingTitle = document.getElementById('waiting-title');
+  const waitingTimerBig = document.getElementById('waiting-timer-big');
+  const waitingSurpriseText = document.getElementById('waiting-surprise-text');
+  const waitingLastRound = document.getElementById('waiting-last-round');
+  const waitingLastIcon = document.getElementById('waiting-last-icon');
+  const waitingLastText = document.getElementById('waiting-last-text');
+
   const lobbyPlayerCount = document.getElementById('lobby-player-count');
   const lobbyRoster = document.getElementById('lobby-roster');
 
@@ -208,6 +216,59 @@
   let totalIntervalSec = 180;
   let lastBeepSecond = null;
   let playedBuzzerForRound = null;
+  let currentVisualMode = 'lobby'; // 'lobby' | 'round' | 'waiting'
+
+  function isRoundFinished(r, now) {
+    if (!r) return true;
+    if (typeof r.display_until === 'number' && now >= r.display_until) {
+      return true;
+    }
+    return false;
+  }
+
+  function showWaitingView(state) {
+    const switching = currentVisualMode !== 'waiting';
+    currentVisualMode = 'waiting';
+    setTheme('waiting');
+    viewLobby.classList.add('hidden');
+    viewRound.classList.add('hidden');
+    viewRound.classList.remove('urgent-pulse');
+    viewWaiting.classList.remove('hidden');
+
+    if (switching) {
+      viewWaiting.classList.remove('pop-in');
+      void viewWaiting.offsetWidth;
+      viewWaiting.classList.add('pop-in');
+    }
+
+    if (state.status === 'paused') {
+      waitingEyebrow.textContent = 'PAUSED';
+      waitingTitle.textContent = 'GAME ON HOLD';
+    } else if (!state.current_round) {
+      waitingEyebrow.textContent = 'GAME STARTED';
+      waitingTitle.textContent = 'GET YOUR DRINKS READY...';
+    } else {
+      waitingEyebrow.textContent = `ROUND #${state.round_counter} COMPLETE`;
+      waitingTitle.textContent = 'WAITING FOR THE NEXT ONE...';
+    }
+
+    const showCountdown = state.settings?.show_countdown !== false;
+    waitingTimerBig.classList.toggle('hidden', !showCountdown);
+    waitingSurpriseText.classList.toggle('hidden', showCountdown);
+
+    if (state.current_round) {
+      const r = state.current_round;
+      waitingLastRound.classList.remove('hidden');
+      waitingLastIcon.textContent = r.icon || '🍺';
+      const summary =
+        r.type === 'event'
+          ? `${r.title}${r.target_players?.length ? ` (${r.target_players.join(', ')})` : ''}`
+          : `${r.headline} took a drink`;
+      waitingLastText.textContent = summary;
+    } else {
+      waitingLastRound.classList.add('hidden');
+    }
+  }
 
   function serverNow() {
     return Date.now() / 1000 + serverOffsetSec;
@@ -274,7 +335,9 @@
 
     // Switch main view
     const activePlayers = (state.players || []).filter((p) => p.active);
+    const now = serverNow();
     if (state.status === 'idle') {
+      currentVisualMode = 'lobby';
       setTheme('idle');
       viewLobby.classList.remove('hidden');
       viewWaiting.classList.add('hidden');
@@ -296,13 +359,14 @@
         });
       }
       lastRoundId = null;
-    } else if (!state.current_round) {
-      setTheme('solo');
-      viewLobby.classList.add('hidden');
-      viewWaiting.classList.remove('hidden');
-      viewRound.classList.add('hidden');
+    } else if (!state.current_round || isRoundFinished(state.current_round, now)) {
+      if (state.current_round && state.current_round.id !== lastRoundId) {
+        lastRoundId = state.current_round.id;
+      }
+      showWaitingView(state);
     } else {
       const r = state.current_round;
+      currentVisualMode = 'round';
       setTheme(r.category || 'solo');
       viewLobby.classList.add('hidden');
       viewWaiting.classList.add('hidden');
@@ -375,23 +439,32 @@
     if (latestState && latestState.status !== 'idle') {
       const now = serverNow();
 
-      // 1. Next round countdown bar
+      // 1. Next round countdown bar + big waiting countdown
+      let formattedRem = '00:00';
       if (latestState.status === 'paused') {
+        formattedRem = formatMMSS(latestState.remaining_seconds || 0);
         countdownLabel.textContent = 'GAME PAUSED';
-        countdownTime.textContent = formatMMSS(latestState.remaining_seconds || 0);
+        countdownTime.textContent = formattedRem;
         const pct = totalIntervalSec > 0 ? Math.min(100, Math.max(0, ((latestState.remaining_seconds || 0) / totalIntervalSec) * 100)) : 0;
         progressFill.style.width = `${pct}%`;
       } else if (latestState.next_trigger_at) {
         const rem = Math.max(0, latestState.next_trigger_at - now);
+        formattedRem = formatMMSS(rem);
         countdownLabel.textContent = 'NEXT CALLOUT IN';
-        countdownTime.textContent = formatMMSS(rem);
+        countdownTime.textContent = formattedRem;
         const pct = totalIntervalSec > 0 ? Math.min(100, Math.max(0, (rem / totalIntervalSec) * 100)) : 0;
         progressFill.style.width = `${pct}%`;
       }
+      waitingTimerBig.textContent = formattedRem;
 
-      // 2. Timed Action Challenge (e.g., 3s prep -> 5s Touch Tag!)
+      // 2. Auto-transition from active round card to Waiting Screen once event finishes
       const r = latestState.current_round;
-      if (r && r.action_seconds > 0 && r.action_start_at && r.action_end_at) {
+      if (currentVisualMode === 'round' && isRoundFinished(r, now)) {
+        showWaitingView(latestState);
+      }
+
+      // 3. Timed Action Challenge (e.g., 3s prep -> 5s Touch Tag!)
+      if (currentVisualMode === 'round' && r && r.action_seconds > 0 && r.action_start_at && r.action_end_at) {
         actionTimerBox.classList.remove('hidden');
         actionTimerBox.classList.remove('phase-prep', 'phase-active', 'phase-done');
         viewRound.classList.remove('urgent-pulse');
