@@ -1122,6 +1122,17 @@ class GameEngine:
                 vote["result_text"] = f"⚖️ SPLIT VOTE! {target_name} takes 2 shots and everyone else takes 1!"
                 for p in self._active_players():
                     p["drinks"] = int(p.get("drinks", 0)) + (2 if p["id"] == target_id else 1)
+        elif verdict_type == "most_votes_one_shot":
+            max_c = max(counts.values())
+            top = [o for o in options if counts.get(o["id"], 0) == max_c]
+            vote["winners"] = [o["label"] for o in top]
+            names = " & ".join(o["label"] for o in top)
+            if len(top) == 1:
+                vote["result_text"] = f"🥃 THE ROOM PICKED {names} TO DRINK THE MOST TONIGHT — TAKE 1 SHOT!"
+            else:
+                vote["result_text"] = f"🥃 TIE BETWEEN {names} — BOTH TAKE 1 SHOT!"
+            for o in top:
+                self._bump_player_drink(o.get("player_id"), amount=1)
         elif verdict_type == "shots_per_vote":
             max_c = max(counts.values())
             top = [o for o in options if counts.get(o["id"], 0) == max_c]
