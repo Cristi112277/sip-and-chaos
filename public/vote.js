@@ -1,10 +1,20 @@
 (() => {
-  // Persistent unique voter ID per phone browser (1 vote per round)
+  // Persistent unique voter ID + lightweight device fingerprint (zero login/emails)
   let voterId = localStorage.getItem('dg_voter_id');
   if (!voterId) {
     voterId = 'v-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
     localStorage.setItem('dg_voter_id', voterId);
   }
+
+  function getDeviceFingerprint() {
+    const tz = Intl.DateTimeFormat?.().resolvedOptions?.().timeZone || '';
+    const lang = navigator.language || '';
+    const plat = navigator.platform || '';
+    const cores = navigator.hardwareConcurrency || '';
+    const scr = `${window.screen?.width || 0}x${window.screen?.height || 0}x${window.devicePixelRatio || 1}`;
+    return `${scr}|${tz}|${lang}|${plat}|${cores}`;
+  }
+  const deviceFp = getDeviceFingerprint();
 
   const connDot = document.getElementById('conn-dot');
   const partyTitleEl = document.getElementById('vote-party-title');
@@ -28,7 +38,10 @@
   let latestState = null;
   let serverOffsetSec = 0;
   let lastVoteRoundId = null;
+  let submitting = false;
   const myChoiceByRound = {};
+  const checkedRoundIds = new Set();
+  const alreadyVotedNoticeByRound = {};
 
   function serverNow() {
     return Date.now() / 1000 + serverOffsetSec;
@@ -42,20 +55,48 @@
       .replace(/"/g, '&quot;');
   }
 
+  async function checkAlreadyVoted(roundId) {
+    if (checkedRoundIds.has(roundId)) return;
+    checkedRoundIds.add(roundId);
+    try {
+      const res = await fetch('/api/vote/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voter_id: voterId, fingerprint: deviceFp }),
+      });
+      const data = await res.json();
+      if (data.already_voted && data.voted_option_id) {
+        myChoiceByRound[roundId] = data.voted_option_id;
+        alreadyVotedNoticeByRound[roundId] = 'You already voted in this round!';
+        if (latestState) renderState(latestState);
+      }
+    } catch (_) {}
+  }
+
   async function submitVote(roundId, optionId) {
-    myChoiceByRound[roundId] = optionId;
-    if (latestState) renderState(latestState);
+    if (submitting || myChoiceByRound[roundId]) return;
+    submitting = true;
     try {
       const res = await fetch('/api/vote', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ voter_id: voterId, option_id: optionId }),
+        body: JSON.stringify({ voter_id: voterId, fingerprint: deviceFp, option_id: optionId }),
       });
       const data = await res.json();
-      if (res.ok && data.state) {
-        renderState(data.state);
+      if (res.status === 409 && data.already_voted) {
+        myChoiceByRound[roundId] = data.voted_option_id || optionId;
+        alreadyVotedNoticeByRound[roundId] = data.error || 'You already voted in this round!';
+        if (data.state) renderState(data.state);
+        else if (latestState) renderState(latestState);
+      } else if (res.ok) {
+        myChoiceByRound[roundId] = data.voted_option_id || optionId;
+        alreadyVotedNoticeByRound[roundId] = 'Vote locked in! You already voted in this round.';
+        if (data.state) renderState(data.state);
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      submitting = false;
+    }
   }
 
   function renderState(state) {
@@ -82,28 +123,37 @@
           try { navigator.vibrate([120, 70, 140]); } catch (_) {}
         }
       }
+      checkAlreadyVoted(r.id);
 
       const isOpen = vote.status === 'open';
-      pollBadge.className = `poll-badge ${isOpen ? 'open' : 'closed'}`;
-      pollBadge.textContent = isOpen ? '🗳️ VOTE OPEN' : '🏁 RESULTS IN';
+      const chosen = myChoiceByRound[r.id];
+      const hasVoted = Boolean(chosen);
+
+      pollBadge.className = `poll-badge ${isOpen ? (hasVoted ? 'voted' : 'open') : 'closed'}`;
+      pollBadge.textContent = !isOpen ? '🏁 RESULTS IN' : (hasVoted ? '✅ ALREADY VOTED' : '🗳️ VOTE OPEN');
       pollIcon.textContent = r.icon || '🗳️';
       pollTitle.textContent = r.title || 'CROWD VOTE';
       pollPrompt.textContent = r.message || '';
 
       if (!isOpen && vote.result_text) {
         pollVerdict.classList.remove('hidden');
+        pollVerdict.classList.remove('already-voted-banner');
         pollVerdict.textContent = vote.result_text;
+      } else if (isOpen && hasVoted) {
+        pollVerdict.classList.remove('hidden');
+        pollVerdict.classList.add('already-voted-banner');
+        pollVerdict.textContent = `✅ ${alreadyVotedNoticeByRound[r.id] || 'You already voted in this round!'}`;
       } else {
         pollVerdict.classList.add('hidden');
+        pollVerdict.classList.remove('already-voted-banner');
       }
 
       const total = vote.total_votes || 0;
       pollTotal.textContent = `${total} ${total === 1 ? 'vote' : 'votes'}`;
-      pollStatusNote.textContent = isOpen
-        ? (myChoiceByRound[r.id] ? 'Vote counted! Tap another to switch.' : 'Tap an option to cast your vote!')
-        : 'Voting closed — check the TV!';
+      pollStatusNote.textContent = !isOpen
+        ? 'Voting closed — check the TV!'
+        : (hasVoted ? 'One vote per person — waiting for results...' : 'Tap an option to lock in your vote!');
 
-      const chosen = myChoiceByRound[r.id];
       const winners = new Set(vote.winners || []);
 
       pollOptions.innerHTML = '';
@@ -114,17 +164,17 @@
         btn.className = 'opt-btn';
         if (chosen === opt.id) btn.classList.add('selected');
         if (!isOpen && winners.has(opt.label)) btn.classList.add('winner');
-        btn.disabled = !isOpen;
+        btn.disabled = !isOpen || hasVoted;
 
         btn.innerHTML = `
           <div class="opt-fill" style="width: ${pct}%"></div>
           <span class="opt-label">${escapeHtml(opt.label)}</span>
           <span class="opt-right">
-            ${chosen === opt.id ? '<span class="check-pill">✓ VOTED</span>' : ''}
+            ${chosen === opt.id ? '<span class="check-pill">✓ YOUR VOTE</span>' : ''}
             <span>${count} (${pct}%)</span>
           </span>
         `;
-        if (isOpen) {
+        if (isOpen && !hasVoted) {
           btn.addEventListener('click', () => submitVote(r.id, opt.id));
         }
         pollOptions.appendChild(btn);

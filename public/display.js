@@ -315,6 +315,7 @@
   function syncQrWidgets(state) {
     const url = state.vote_url || `${window.location.origin}/vote`;
     const isPublic = Boolean(state.is_public_vote_url);
+    const tStatus = state.tunnel?.status || 'off';
     if (url !== lastQrUrl) {
       lastQrUrl = url;
       const qrSrc = `/api/qr.svg?url=${encodeURIComponent(url)}`;
@@ -322,10 +323,17 @@
       if (dockQrImg) dockQrImg.src = qrSrc;
     }
     const shortUrl = url.replace(/^https?:\/\//, '');
-    if (tvVoteUrl) tvVoteUrl.textContent = shortUrl;
+    if (tvVoteUrl) {
+      tvVoteUrl.textContent = tStatus === 'starting' ? 'Opening 4G/5G link...' : shortUrl;
+    }
     if (dockQrUrl) dockQrUrl.textContent = shortUrl;
 
-    const badgeText = isPublic ? '🌐 4G/5G Ready' : '📶 Same Wi-Fi';
+    const badgeText =
+      tStatus === 'starting'
+        ? '⏳ Opening 4G/5G...'
+        : isPublic
+        ? '🌐 4G/5G Ready'
+        : '📶 Same Wi-Fi';
     [tvVoteNetBadge, dockNetBadge].forEach((el) => {
       if (!el) return;
       el.textContent = badgeText;
@@ -455,7 +463,9 @@
     if (cornerQrDock) {
       const showingVoteArena =
         currentVisualMode === 'round' && Boolean(state.current_round && state.current_round.vote);
-      cornerQrDock.classList.toggle('hidden', showingVoteArena);
+      const isAutoOnlyOff =
+        state.settings?.auto_public_tunnel !== false && !state.is_public_vote_url;
+      cornerQrDock.classList.toggle('hidden', showingVoteArena || isAutoOnlyOff);
     }
 
     // Render Live Voting Arena if current round is a vote
@@ -566,7 +576,11 @@
       const r = latestState.current_round;
       if (currentVisualMode === 'round' && isRoundFinished(r, now)) {
         showWaitingView(latestState);
-        if (cornerQrDock) cornerQrDock.classList.remove('hidden');
+        if (cornerQrDock) {
+          const isAutoOnlyOff =
+            latestState.settings?.auto_public_tunnel !== false && !latestState.is_public_vote_url;
+          cornerQrDock.classList.toggle('hidden', isAutoOnlyOff);
+        }
       }
 
       // 2b. Live voting countdown

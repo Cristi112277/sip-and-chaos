@@ -100,6 +100,7 @@
   const setShowCountdown = document.getElementById('set-show-countdown');
   const setShowLeaderboard = document.getElementById('set-show-leaderboard');
   const setSoundEnabled = document.getElementById('set-sound-enabled');
+  const setAutoTunnel = document.getElementById('set-auto-tunnel');
 
   const addEventForm = document.getElementById('add-event-form');
   const eventsList = document.getElementById('events-list');
@@ -394,6 +395,7 @@
           show_countdown: setShowCountdown.checked,
           show_leaderboard: setShowLeaderboard.checked,
           sound_enabled: setSoundEnabled.checked,
+          auto_public_tunnel: setAutoTunnel.checked,
         },
       });
       toast('Settings saved & synced to TV!');
@@ -486,6 +488,7 @@
     setShowCountdown.checked = s.show_countdown !== false;
     setShowLeaderboard.checked = Boolean(s.show_leaderboard);
     setSoundEnabled.checked = s.sound_enabled !== false;
+    setAutoTunnel.checked = s.auto_public_tunnel !== false;
   }
 
   function renderState(state) {
@@ -528,7 +531,7 @@
 
     tunnelStatusPill.className = 'pill';
     if (t.status === 'connected' || t.status === 'manual') {
-      tunnelStatusPill.textContent = '4G/5G PUBLIC LIVE';
+      tunnelStatusPill.textContent = t.auto_managed ? '4G/5G LIVE (AUTO-CLOSES)' : '4G/5G PUBLIC LIVE';
       tunnelStatusPill.classList.add('pill-running');
     } else if (t.status === 'starting') {
       tunnelStatusPill.textContent = 'CONNECTING...';
@@ -537,7 +540,8 @@
       tunnelStatusPill.textContent = 'TUNNEL ERROR';
       tunnelStatusPill.classList.add('pill-idle');
     } else {
-      tunnelStatusPill.textContent = 'LOCAL WI-FI ONLY';
+      tunnelStatusPill.textContent =
+        state.settings?.auto_public_tunnel !== false ? 'AUTO ON VOTE EVENTS' : 'LOCAL WI-FI ONLY';
       tunnelStatusPill.classList.add('pill-idle');
     }
     btnTunnelStart.classList.toggle('hidden', t.status === 'connected' || t.status === 'starting');

@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
-from game_engine import DATA_DIR, GameEngine
+from game_engine import DATA_DIR, DuplicateVoteError, GameEngine
 from qr_svg import make_qr_svg
 from tunnel import TunnelManager
 
@@ -25,6 +25,7 @@ PUBLIC_DIR = os.path.join(BASE_DIR, "public")
 AUTH_FILE = os.path.join(DATA_DIR, "auth.json")
 SESSIONS_FILE = os.path.join(DATA_DIR, "sessions.json")
 SESSION_COOKIE = "dg_session"
+VOTER_COOKIE = "dg_voter"
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 days
 
 
@@ -219,8 +220,25 @@ def broadcast_state(_: Any = None) -> None:
     broker.publish("state", build_full_state())
 
 
-tunnel = TunnelManager(on_update=broadcast_state)
-engine = GameEngine(on_change=broadcast_state)
+def _on_tunnel_connected(_url: str) -> None:
+    engine.extend_active_vote_on_tunnel_ready()
+
+
+def _on_vote_started() -> None:
+    print("[Tunnel] Voting event started — auto-opening 4G/5G public link...")
+    tunnel.start(SERVER_PORT, provider="localhost.run", auto=True)
+
+
+def _on_vote_ended() -> None:
+    tunnel.stop_if_auto()
+
+
+tunnel = TunnelManager(on_update=broadcast_state, on_connected=_on_tunnel_connected)
+engine = GameEngine(
+    on_change=broadcast_state,
+    on_vote_started=_on_vote_started,
+    on_vote_ended=_on_vote_ended,
+)
 
 
 class DrinkingGameHandler(BaseHTTPRequestHandler):
@@ -240,7 +258,7 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
-    def _get_session_token(self) -> Optional[str]:
+    def _get_cookie(self, name: str) -> Optional[str]:
         raw_cookie = self.headers.get("Cookie")
         if not raw_cookie:
             return None
@@ -249,8 +267,24 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
             jar.load(raw_cookie)
         except Exception:
             return None
-        morsel = jar.get(SESSION_COOKIE)
+        morsel = jar.get(name)
         return morsel.value if morsel else None
+
+    def _get_session_token(self) -> Optional[str]:
+        return self._get_cookie(SESSION_COOKIE)
+
+    def _get_client_ip(self) -> str:
+        for hdr in ("CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP"):
+            val = self.headers.get(hdr)
+            if val:
+                return val.split(",")[0].strip()
+        return str(self.client_address[0]) if self.client_address else "unknown"
+
+    def _compute_voter_fingerprint(self, client_fp: str) -> str:
+        ip = self._get_client_ip()
+        ua = self.headers.get("User-Agent", "")
+        raw = f"{ip}|{ua}|{client_fp[:120]}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
     def _require_auth(self) -> Optional[str]:
         user = auth.validate(self._get_session_token())
@@ -418,13 +452,43 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True}, HTTPStatus.OK, extra_headers=[("Set-Cookie", cookie)])
             return
 
-        # Public guest vote submission (no admin auth required)
+        # Public guest vote check (restores "already voted" state across reloads/incognito)
+        if path == "/api/vote/check":
+            cookie_voter = self._get_cookie(VOTER_COOKIE)
+            voter_id = cookie_voter or str(body.get("voter_id", "")).strip()
+            fp_hash = self._compute_voter_fingerprint(str(body.get("fingerprint", "")))
+            prev = engine.get_voter_choice(voter_id, fp_hash)
+            self._send_json({"already_voted": prev is not None, "voted_option_id": prev})
+            return
+
+        # Public guest vote submission (no login/email — locked by cookie/voter_id + IP/device fingerprint)
         if path == "/api/vote":
             try:
-                voter_id = str(body.get("voter_id", "")).strip()
+                cookie_voter = self._get_cookie(VOTER_COOKIE)
+                voter_id = cookie_voter or str(body.get("voter_id", "")).strip() or ("v-" + secrets.token_hex(12))
+                fp_hash = self._compute_voter_fingerprint(str(body.get("fingerprint", "")))
                 option_id = str(body.get("option_id", "")).strip()
-                engine.cast_vote(voter_id, option_id)
-                self._send_json({"ok": True, "state": build_full_state()})
+                engine.cast_vote(voter_id, fp_hash, option_id)
+                extra = []
+                if not cookie_voter:
+                    extra.append(
+                        ("Set-Cookie", f"{VOTER_COOKIE}={voter_id}; Path=/; SameSite=Lax; Max-Age={SESSION_TTL_SECONDS}")
+                    )
+                self._send_json(
+                    {"ok": True, "voted_option_id": option_id, "state": build_full_state()},
+                    HTTPStatus.OK,
+                    extra_headers=extra,
+                )
+            except DuplicateVoteError as exc:
+                self._send_json(
+                    {
+                        "error": str(exc),
+                        "already_voted": True,
+                        "voted_option_id": exc.option_id,
+                        "state": build_full_state(),
+                    },
+                    HTTPStatus.CONFLICT,
+                )
             except ValueError as exc:
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return

@@ -151,6 +151,11 @@ body {
   color: #d9f99d;
   border: 1px solid rgba(163, 230, 53, 0.5);
 }
+.poll-badge.voted {
+  background: rgba(34, 211, 238, 0.2);
+  color: #a5f3fc;
+  border: 1px solid rgba(34, 211, 238, 0.5);
+}
 .poll-badge.closed {
   background: rgba(251, 191, 36, 0.2);
   color: #fde68a;
@@ -199,6 +204,11 @@ body {
   font-size: 1.15rem;
   font-weight: 900;
   color: #fff;
+}
+.verdict-banner.already-voted-banner {
+  background: rgba(34, 211, 238, 0.16);
+  border-color: #22d3ee;
+  font-size: 0.98rem;
 }
 
 .options-grid {

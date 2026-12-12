@@ -12,15 +12,21 @@ CF_URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
 
 
 class TunnelManager:
-    def __init__(self, on_update: Optional[Callable[[Dict[str, Optional[str]]], None]] = None):
+    def __init__(
+        self,
+        on_update: Optional[Callable[[Dict[str, Optional[str]]], None]] = None,
+        on_connected: Optional[Callable[[str], None]] = None,
+    ):
         self._lock = threading.RLock()
         self._on_update = on_update
+        self._on_connected = on_connected
         self._proc: Optional[subprocess.Popen] = None
         self._status: str = "off"  # "off" | "starting" | "connected" | "error"
         self._url: Optional[str] = None
         self._provider: Optional[str] = None
         self._error: Optional[str] = None
         self._manual_url: Optional[str] = None
+        self._auto_managed: bool = False
 
     def get_status(self) -> Dict[str, Optional[str]]:
         with self._lock:
@@ -32,6 +38,7 @@ class TunnelManager:
                 "manual_url": self._manual_url,
                 "provider": "custom" if self._manual_url else self._provider,
                 "error": self._error,
+                "auto_managed": self._auto_managed,
             }
 
     def _emit(self) -> None:
@@ -50,12 +57,17 @@ class TunnelManager:
         self._emit()
         return self.get_status()
 
-    def start(self, local_port: int, provider: str = "auto") -> Dict[str, Optional[str]]:
+    def start(self, local_port: int, provider: str = "auto", auto: bool = False) -> Dict[str, Optional[str]]:
         with self._lock:
+            # If already connected or starting (e.g. host started it manually), reuse it
+            if auto and (self._manual_url or self._status in ("starting", "connected")):
+                return self.get_status()
+
             self._stop_proc_locked()
             self._manual_url = None
             self._url = None
             self._error = None
+            self._auto_managed = bool(auto)
 
             chosen = provider
             if chosen == "auto":
@@ -134,12 +146,19 @@ class TunnelManager:
                 m = url_re.search(line)
                 if m:
                     found_url = m.group(0).rstrip("/")
+                    became_connected = False
                     with self._lock:
                         if self._proc is proc:
+                            became_connected = self._url is None
                             self._url = found_url
                             self._status = "connected"
                             self._error = None
                     print(f"[Tunnel] Public Voting URL active: {found_url}/vote")
+                    if became_connected and self._on_connected:
+                        try:
+                            self._on_connected(found_url)
+                        except Exception:
+                            pass
                     self._emit()
         except Exception as exc:
             with self._lock:
@@ -176,6 +195,20 @@ class TunnelManager:
             self._status = "off"
             self._url = None
             self._error = None
+            self._auto_managed = False
             self._stop_proc_locked()
+        self._emit()
+        return self.get_status()
+
+    def stop_if_auto(self) -> Dict[str, Optional[str]]:
+        with self._lock:
+            if not self._auto_managed:
+                return self.get_status()
+            self._status = "off"
+            self._url = None
+            self._error = None
+            self._auto_managed = False
+            self._stop_proc_locked()
+        print("[Tunnel] Vote event finished — closed public 4G/5G tunnel.")
         self._emit()
         return self.get_status()

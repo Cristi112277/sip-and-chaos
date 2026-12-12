@@ -337,14 +337,30 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "show_countdown": True,
     "show_leaderboard": False,
     "sound_enabled": True,
+    "auto_public_tunnel": True,
 }
 
 
+class DuplicateVoteError(Exception):
+    def __init__(self, option_id: str, message: str = "You already voted in this round!"):
+        super().__init__(message)
+        self.option_id = option_id
+
+
 class GameEngine:
-    def __init__(self, on_change: Optional[Callable[[Dict[str, Any]], None]] = None):
+    def __init__(
+        self,
+        on_change: Optional[Callable[[Dict[str, Any]], None]] = None,
+        on_vote_started: Optional[Callable[[], None]] = None,
+        on_vote_ended: Optional[Callable[[], None]] = None,
+    ):
         self._lock = threading.RLock()
         self._on_change = on_change
+        self._on_vote_started = on_vote_started
+        self._on_vote_ended = on_vote_ended
         self._stop_event = threading.Event()
+        self._active_vote_tunnel_round_id: Optional[str] = None
+        self._vote_timer_extended_round_id: Optional[str] = None
 
         self.status: str = "idle"  # "idle" | "running" | "paused"
         self.players: List[Dict[str, Any]] = []
@@ -358,7 +374,8 @@ class GameEngine:
         self.next_trigger_at: Optional[float] = None
         self.remaining_on_pause: Optional[float] = None
         self.history: List[Dict[str, Any]] = []
-        self._votes_by_voter: Dict[str, str] = {}  # voter_token -> option_id for current round
+        self._votes_by_voter: Dict[str, str] = {}  # voter_id -> option_id for current round
+        self._votes_by_fp: Dict[str, str] = {}  # ip+device fingerprint hash -> option_id for current round
 
         self._load_state()
         self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -425,6 +442,7 @@ class GameEngine:
         while not self._stop_event.is_set():
             should_trigger = False
             should_close_vote = False
+            should_end_vote_tunnel = False
             with self._lock:
                 now = time.time()
                 if (
@@ -434,6 +452,22 @@ class GameEngine:
                     and now >= float(self.current_round["vote"].get("closes_at", 0))
                 ):
                     should_close_vote = True
+
+                # Once the voting verdict has finished showing on TV, close the auto 4G/5G tunnel
+                if self._active_vote_tunnel_round_id is not None:
+                    r = self.current_round
+                    if (
+                        not r
+                        or r.get("id") != self._active_vote_tunnel_round_id
+                        or (
+                            isinstance(r.get("vote"), dict)
+                            and r["vote"].get("status") == "closed"
+                            and r.get("display_until") is not None
+                            and now >= float(r["display_until"])
+                        )
+                    ):
+                        self._active_vote_tunnel_round_id = None
+                        should_end_vote_tunnel = True
 
                 if (
                     self.status == "running"
@@ -447,6 +481,12 @@ class GameEngine:
                     self.close_active_vote()
                 except Exception as exc:
                     print(f"[GameEngine] Vote close error: {exc}")
+
+            if should_end_vote_tunnel and self._on_vote_ended:
+                try:
+                    self._on_vote_ended()
+                except Exception as exc:
+                    print(f"[GameEngine] Vote tunnel close error: {exc}")
 
             if should_trigger:
                 try:
@@ -537,16 +577,19 @@ class GameEngine:
     # Game Controls
     # ------------------------------------------------------------------
     def start_game(self, immediate: bool = True) -> Dict[str, Any]:
+        started_vote = False
+        ended_vote = False
         with self._lock:
             if len(self._active_players()) == 0:
                 raise ValueError("Add at least one active player before starting the game.")
             self.status = "running"
             self.remaining_on_pause = None
             if immediate:
-                self._execute_round_locked()
+                started_vote, ended_vote = self._execute_round_locked()
             else:
                 self.next_trigger_at = time.time() + self._compute_next_interval()
             self._save_state()
+        self._notify_vote_lifecycle(started_vote, ended_vote)
         self._emit_change()
         return self.get_public_state()
 
@@ -577,13 +620,19 @@ class GameEngine:
         return self.get_public_state()
 
     def stop_game(self) -> Dict[str, Any]:
+        had_vote_tunnel = False
         with self._lock:
             self.status = "idle"
             self.next_trigger_at = None
             self.remaining_on_pause = None
             self.current_round = None
             self.active_curse = None
+            if self._active_vote_tunnel_round_id is not None:
+                self._active_vote_tunnel_round_id = None
+                had_vote_tunnel = True
             self._save_state()
+        if had_vote_tunnel and self._on_vote_ended:
+            self._on_vote_ended()
         self._emit_change()
         return self.get_public_state()
 
@@ -609,26 +658,66 @@ class GameEngine:
         force_player_id: Optional[str] = None,
         force_event_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        started_vote = False
+        ended_vote = False
         with self._lock:
             if len(self._active_players()) == 0:
                 raise ValueError("No active players available.")
             if self.status == "idle":
                 self.status = "running"
-            self._execute_round_locked(
+            started_vote, ended_vote = self._execute_round_locked(
                 force_type=force_type,
                 force_player_id=force_player_id,
                 force_event_id=force_event_id,
             )
             self._save_state()
+        self._notify_vote_lifecycle(started_vote, ended_vote)
         self._emit_change()
         return self.get_public_state()
+
+    def _notify_vote_lifecycle(self, started_vote: bool, ended_vote: bool) -> None:
+        if ended_vote and not started_vote and self._on_vote_ended:
+            try:
+                self._on_vote_ended()
+            except Exception as exc:
+                print(f"[GameEngine] on_vote_ended error: {exc}")
+        if started_vote and self._on_vote_started:
+            try:
+                self._on_vote_started()
+            except Exception as exc:
+                print(f"[GameEngine] on_vote_started error: {exc}")
+
+    def extend_active_vote_on_tunnel_ready(self) -> None:
+        """Give guests the full vote window once the auto-started 4G/5G tunnel finishes connecting."""
+        changed = False
+        with self._lock:
+            r = self.current_round
+            if (
+                r
+                and isinstance(r.get("vote"), dict)
+                and r["vote"].get("status") == "open"
+                and self._vote_timer_extended_round_id != r.get("id")
+            ):
+                now = time.time()
+                dur = int(r["vote"].get("duration_seconds", 20))
+                old_close = float(r["vote"].get("closes_at", now))
+                new_close = now + dur
+                delta = max(0.0, new_close - old_close)
+                r["vote"]["closes_at"] = new_close
+                r["display_until"] = new_close + 8.0
+                if self.next_trigger_at is not None and delta > 0:
+                    self.next_trigger_at += delta
+                self._vote_timer_extended_round_id = r.get("id")
+                changed = True
+        if changed:
+            self._emit_change()
 
     def _execute_round_locked(
         self,
         force_type: Optional[str] = None,
         force_player_id: Optional[str] = None,
         force_event_id: Optional[str] = None,
-    ) -> None:
+    ) -> tuple:
         now = time.time()
         self.round_counter += 1
 
@@ -704,6 +793,7 @@ class GameEngine:
             vote_obj = None
             vote_sec = 0
             self._votes_by_voter = {}
+            self._votes_by_fp = {}
             if vote_mode:
                 vote_sec = max(8, int(evt.get("vote_seconds", 20)))
                 options: List[Dict[str, Any]] = []
@@ -833,6 +923,18 @@ class GameEngine:
         if self.history and self.current_round:
             self.history[0] = dict(self.current_round)
 
+        started_vote = False
+        ended_vote = False
+        is_vote_round = bool(self.current_round and isinstance(self.current_round.get("vote"), dict))
+        if is_vote_round and self.settings.get("auto_public_tunnel", True):
+            self._active_vote_tunnel_round_id = self.current_round["id"]
+            self._vote_timer_extended_round_id = None
+            started_vote = True
+        elif self._active_vote_tunnel_round_id is not None:
+            self._active_vote_tunnel_round_id = None
+            ended_vote = True
+        return (started_vote, ended_vote)
+
     # ------------------------------------------------------------------
     # Players CRUD
     # ------------------------------------------------------------------
@@ -945,6 +1047,8 @@ class GameEngine:
                 s["show_leaderboard"] = bool(updates["show_leaderboard"])
             if "sound_enabled" in updates:
                 s["sound_enabled"] = bool(updates["sound_enabled"])
+            if "auto_public_tunnel" in updates:
+                s["auto_public_tunnel"] = bool(updates["auto_public_tunnel"])
 
             # If running and interval was shortened below remaining time, reschedule smoothly
             if self.status == "running" and self.next_trigger_at is not None:
@@ -1038,6 +1142,7 @@ class GameEngine:
 
     def finish_current_round(self) -> Dict[str, Any]:
         """Immediately transition TV display from current round to the waiting screen."""
+        had_vote_tunnel = False
         with self._lock:
             if self.current_round is not None:
                 now = time.time()
@@ -1046,17 +1151,33 @@ class GameEngine:
                 self.current_round["display_until"] = now
                 if self.current_round.get("action_end_at") and self.current_round["action_end_at"] > now:
                     self.current_round["action_end_at"] = now
+                if self._active_vote_tunnel_round_id is not None:
+                    self._active_vote_tunnel_round_id = None
+                    had_vote_tunnel = True
                 self._save_state()
+        if had_vote_tunnel and self._on_vote_ended:
+            self._on_vote_ended()
         self._emit_change()
         return self.get_public_state()
 
     # ------------------------------------------------------------------
     # Live Crowd Voting
     # ------------------------------------------------------------------
-    def cast_vote(self, voter_id: str, option_id: str) -> Dict[str, Any]:
+    def get_voter_choice(self, voter_id: str, fp_hash: str) -> Optional[str]:
+        with self._lock:
+            if not self.current_round or not isinstance(self.current_round.get("vote"), dict):
+                return None
+            if voter_id and voter_id in self._votes_by_voter:
+                return self._votes_by_voter[voter_id]
+            if fp_hash and fp_hash in self._votes_by_fp:
+                return self._votes_by_fp[fp_hash]
+            return None
+
+    def cast_vote(self, voter_id: str, fp_hash: str, option_id: str) -> Dict[str, Any]:
         clean_voter = str(voter_id or "").strip()[:64]
-        if not clean_voter:
-            raise ValueError("Missing voter ID.")
+        clean_fp = str(fp_hash or "").strip()[:64]
+        if not clean_voter and not clean_fp:
+            raise ValueError("Missing voter identity.")
         with self._lock:
             if not self.current_round or not isinstance(self.current_round.get("vote"), dict):
                 raise ValueError("There is no active vote right now.")
@@ -1066,13 +1187,18 @@ class GameEngine:
             if option_id not in vote["counts"]:
                 raise ValueError("Invalid vote option.")
 
-            prev = self._votes_by_voter.get(clean_voter)
-            if prev != option_id:
-                if prev and prev in vote["counts"]:
-                    vote["counts"][prev] = max(0, vote["counts"][prev] - 1)
+            # Enforce strict 1 vote per person per round (by voter ID OR IP+device fingerprint)
+            if clean_voter and clean_voter in self._votes_by_voter:
+                raise DuplicateVoteError(self._votes_by_voter[clean_voter])
+            if clean_fp and clean_fp in self._votes_by_fp:
+                raise DuplicateVoteError(self._votes_by_fp[clean_fp])
+
+            if clean_voter:
                 self._votes_by_voter[clean_voter] = option_id
-                vote["counts"][option_id] = vote["counts"].get(option_id, 0) + 1
-                vote["total_votes"] = sum(vote["counts"].values())
+            if clean_fp:
+                self._votes_by_fp[clean_fp] = option_id
+            vote["counts"][option_id] = vote["counts"].get(option_id, 0) + 1
+            vote["total_votes"] = sum(vote["counts"].values())
         self._emit_change()
         return self.get_public_state()
 
