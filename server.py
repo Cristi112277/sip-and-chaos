@@ -246,9 +246,11 @@ def build_full_state() -> Dict[str, Any]:
     lan_base = f"http://{CACHED_LAN_IP}:{SERVER_PORT}"
     public_base = t_status.get("url")
     vote_url = f"{public_base}/vote" if public_base else f"{lan_base}/vote"
+    bus_url = f"{public_base}/bus" if public_base else f"{lan_base}/bus"
     state["tunnel"] = t_status
     state["lan_url"] = lan_base
     state["vote_url"] = vote_url
+    state["bus_url"] = bus_url
     state["is_public_vote_url"] = bool(public_base)
     state["state_version"] = get_state_version()
     return state
@@ -449,6 +451,9 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
         if path in ("/vote", "/vote/", "/vote.html"):
             self._serve_file("vote.html")
             return
+        if path in ("/bus", "/bus/", "/bus.html"):
+            self._serve_file("bus.html")
+            return
 
         self._serve_file(path)
 
@@ -554,6 +559,16 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
                     },
                     HTTPStatus.CONFLICT,
                 )
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
+        # Public guest controller for The Bus (no login required)
+        if path == "/api/bus/guess":
+            try:
+                choice = str(body.get("choice", "")).strip().lower()
+                engine.bus_guess(choice)
+                self._send_json({"ok": True, "state": build_full_state()})
             except ValueError as exc:
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return

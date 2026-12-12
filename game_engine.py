@@ -7,6 +7,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional
 
 from games import NON_CRINGE_EVENTS, UPGRADED_MOST_LIKELY_PROMPTS, create_mini_game, list_mini_games
+from games.mini_games import build_standard_deck
 
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
@@ -34,14 +35,13 @@ COLORS = [
 ]
 
 SOLO_CALLOUTS = [
-    "Take a sip!",
-    "Drink up!",
-    "Cheers — take a drink!",
-    "Your turn! Take a nice sip!",
-    "Hydration check — drink!",
-    "Bottoms up, take a sip!",
-    "The wheel has spoken — drink!",
-    "Don't be shy — take a sip!",
+    "Take a shot!",
+    "Bottoms up — take a shot!",
+    "Cheers — take a shot!",
+    "Your turn! Take a shot!",
+    "Shot time — drink up!",
+    "The wheel has spoken — take a shot!",
+    "Don't be shy — take a shot!",
 ]
 
 MOST_LIKELY_PROMPTS = list(UPGRADED_MOST_LIKELY_PROMPTS)
@@ -86,6 +86,7 @@ class GameEngine:
         self._stop_event = threading.Event()
         self._active_vote_tunnel_round_id: Optional[str] = None
         self._vote_timer_extended_round_id: Optional[str] = None
+        self._bus_deck: List[Dict[str, Any]] = []
 
         self.status: str = "idle"  # "idle" | "running" | "paused"
         self.players: List[Dict[str, Any]] = []
@@ -193,6 +194,7 @@ class GameEngine:
         while not self._stop_event.is_set():
             should_trigger = False
             should_close_vote = False
+            should_timeout_bus = False
             should_end_vote_tunnel = False
             with self._lock:
                 now = time.time()
@@ -204,7 +206,16 @@ class GameEngine:
                 ):
                     should_close_vote = True
 
-                # Once the voting verdict has finished showing on TV, close the auto 4G/5G tunnel
+                if (
+                    self.current_round
+                    and isinstance(self.current_round.get("bus"), dict)
+                    and self.current_round["bus"].get("status") == "playing"
+                    and self.current_round["bus"].get("ends_at") is not None
+                    and now >= float(self.current_round["bus"]["ends_at"])
+                ):
+                    should_timeout_bus = True
+
+                # Once a voting verdict or Bus ride finishes showing on TV, close the auto 4G/5G tunnel
                 if self._active_vote_tunnel_round_id is not None:
                     r = self.current_round
                     if (
@@ -213,6 +224,12 @@ class GameEngine:
                         or (
                             isinstance(r.get("vote"), dict)
                             and r["vote"].get("status") == "closed"
+                            and r.get("display_until") is not None
+                            and now >= float(r["display_until"])
+                        )
+                        or (
+                            isinstance(r.get("bus"), dict)
+                            and r["bus"].get("status") in ("escaped", "mercy_cap", "time_up")
                             and r.get("display_until") is not None
                             and now >= float(r["display_until"])
                         )
@@ -232,6 +249,12 @@ class GameEngine:
                     self.close_active_vote()
                 except Exception as exc:
                     print(f"[GameEngine] Vote close error: {exc}")
+
+            if should_timeout_bus:
+                try:
+                    self._timeout_active_bus()
+                except Exception as exc:
+                    print(f"[GameEngine] Bus timeout error: {exc}")
 
             if should_end_vote_tunnel and self._on_vote_ended:
                 try:
@@ -519,8 +542,9 @@ class GameEngine:
             )
 
             vote_mode = evt.get("vote_mode")
+            bus_mode = bool(evt.get("bus_mode"))
             targets: List[str] = []
-            if not vote_mode:
+            if not vote_mode and not bus_mode:
                 if "{player}" in desc_template and p1:
                     targets.append(p1_name)
                     p1["drinks"] = int(p1.get("drinks", 0)) + 1
@@ -533,6 +557,8 @@ class GameEngine:
                     targets.append(p1_name)
                 if "{player2}" in desc_template and p2 and p2_name not in targets:
                     targets.append(p2_name)
+                if bus_mode and p1:
+                    self.last_solo_player_id = p1["id"]
 
             # For social "everybody drinks" / beat-drop social, bump everyone's counter by 1
             if evt["id"] in ("evt-everyone", "evt-beat-drop"):
@@ -580,6 +606,34 @@ class GameEngine:
                     "result_text": None,
                 }
 
+            bus_obj = None
+            if bus_mode:
+                self._bus_deck = build_standard_deck(shuffle=True)
+                first_card = self._bus_deck.pop()
+                target_n = max(3, int(evt.get("bus_target", 5)))
+                bus_obj = {
+                    "status": "playing",  # "playing" | "escaped" | "mercy_cap" | "time_up"
+                    "player_id": p1["id"] if p1 else None,
+                    "player_name": p1_name,
+                    "target": target_n,
+                    "max_sips": 30,
+                    "max_seconds": 180,
+                    "opened_at": now,
+                    "ends_at": now + 180.0,
+                    "streak": 0,
+                    "wrong_guesses": 0,
+                    "next_miss_sips": 1,
+                    "last_penalty_sips": 0,
+                    "sips": 0,
+                    "current_card": first_card,
+                    "previous_card": None,
+                    "cards_remaining": len(self._bus_deck),
+                    "last_outcome": None,  # "correct" | "wrong" | "tie" | "escaped" | "mercy_cap" | "time_up"
+                    "last_guess": None,
+                    "status_text": f"Scan the QR on your phone & guess HIGHER or LOWER! Hit {target_n} in a row to escape (stops at 30 sips or 3 min)!",
+                    "trail": [first_card],
+                }
+
             round_obj = {
                 "id": str(uuid.uuid4()),
                 "round_number": self.round_counter,
@@ -588,9 +642,13 @@ class GameEngine:
                 "title": evt.get("title", "RANDOM EVENT"),
                 "headline": evt.get("title", "RANDOM EVENT"),
                 "subtitle": (
-                    "VOTE ON YOUR PHONE!"
-                    if vote_obj
-                    else (p1_name if "{player}" in desc_template else "EVERYONE PAY ATTENTION")
+                    f"{p1_name} IS ON THE BUS!"
+                    if bus_obj
+                    else (
+                        "VOTE ON YOUR PHONE!"
+                        if vote_obj
+                        else (p1_name if "{player}" in desc_template else "EVERYONE PAY ATTENTION")
+                    )
                 ),
                 "message": resolved_msg,
                 "category": evt.get("category", "chaos"),
@@ -602,6 +660,7 @@ class GameEngine:
                 "action_start_at": action_start_at,
                 "action_end_at": action_end_at,
                 "vote": vote_obj,
+                "bus": bus_obj,
             }
 
             if evt.get("category") == "curse":
@@ -652,16 +711,24 @@ class GameEngine:
                 if isinstance(self.current_round.get("vote"), dict):
                     res_dur = max(5, int(self.settings.get("vote_result_seconds", 30)))
                     extra += int(self.current_round["vote"].get("duration_seconds", 90)) + res_dur
-            self.next_trigger_at = now + interval + extra
+            if self.current_round and isinstance(self.current_round.get("bus"), dict):
+                # Pause auto-advance while someone is actively riding The Bus!
+                self.next_trigger_at = None
+            else:
+                self.next_trigger_at = now + interval + extra
         else:
             interval = self._compute_next_interval()
 
         # Compute when the TV should transition from the event card to the Waiting Screen
         if self.current_round:
             vote_data = self.current_round.get("vote")
+            bus_data = self.current_round.get("bus")
             action_end = self.current_round.get("action_end_at")
             disp_sec = int(self.settings.get("display_duration_seconds", 15))
-            if isinstance(vote_data, dict):
+            if isinstance(bus_data, dict):
+                # Stays on screen until player hits 5 in a row (or host finishes)
+                self.current_round["display_until"] = None
+            elif isinstance(vote_data, dict):
                 # Keep visible during voting + 30s verdict reveal (updated on vote close too)
                 res_dur = max(5, int(self.settings.get("vote_result_seconds", 30)))
                 self.current_round["display_until"] = vote_data["closes_at"] + res_dur
@@ -681,8 +748,11 @@ class GameEngine:
 
         started_vote = False
         ended_vote = False
-        is_vote_round = bool(self.current_round and isinstance(self.current_round.get("vote"), dict))
-        if is_vote_round and self.settings.get("auto_public_tunnel", True):
+        needs_public_phone = bool(
+            self.current_round
+            and (isinstance(self.current_round.get("vote"), dict) or isinstance(self.current_round.get("bus"), dict))
+        )
+        if needs_public_phone and self.settings.get("auto_public_tunnel", True):
             self._active_vote_tunnel_round_id = self.current_round["id"]
             self._vote_timer_extended_round_id = None
             started_vote = True
@@ -835,7 +905,7 @@ class GameEngine:
         if not title or not desc:
             raise ValueError("Event title and description are required.")
         category = str(payload.get("category", "chaos"))
-        if category not in ("music", "vote", "action", "social", "duel", "curse", "chaos"):
+        if category not in ("music", "vote", "bus", "action", "social", "duel", "curse", "chaos"):
             category = "chaos"
         icon = str(payload.get("icon", "🎲")).strip()[:4] or "🎲"
         prep_sec = max(0, min(15, int(payload.get("prep_seconds", 0))))
@@ -869,7 +939,7 @@ class GameEngine:
                 target["title"] = str(updates["title"]).strip()[:60]
             if "description" in updates and str(updates["description"]).strip():
                 target["description"] = str(updates["description"]).strip()[:240]
-            if "category" in updates and updates["category"] in ("music", "vote", "action", "social", "duel", "curse", "chaos"):
+            if "category" in updates and updates["category"] in ("music", "vote", "bus", "action", "social", "duel", "curse", "chaos"):
                 target["category"] = updates["category"]
             if "icon" in updates and str(updates["icon"]).strip():
                 target["icon"] = str(updates["icon"]).strip()[:4]
@@ -914,6 +984,8 @@ class GameEngine:
                 if self._active_vote_tunnel_round_id is not None:
                     self._active_vote_tunnel_round_id = None
                     had_vote_tunnel = True
+                if self.status == "running" and self.next_trigger_at is None:
+                    self.next_trigger_at = now + self._compute_next_interval()
                 self._save_state()
         if had_vote_tunnel and self._on_vote_ended:
             self._on_vote_ended()
@@ -991,7 +1063,7 @@ class GameEngine:
 
         if total == 0:
             vote["winners"] = []
-            vote["result_text"] = "No votes cast — EVERYBODY takes a sip!"
+            vote["result_text"] = "No votes cast — EVERYBODY takes a shot!"
             for p in self._active_players():
                 p["drinks"] = int(p.get("drinks", 0)) + 1
         elif verdict_type == "track_verdict":
@@ -1001,19 +1073,19 @@ class GameEngine:
             dj_id = vote.get("dj_player_id")
             if c1 > c0:
                 vote["winners"] = [options[1]["label"]]
-                vote["result_text"] = f"⏭️ SKIP IT WINS! {dj_name} takes 2 sips — pass the AUX!"
+                vote["result_text"] = f"⏭️ SKIP IT WINS! {dj_name} takes 2 shots — pass the AUX!"
                 for p in self.players:
                     if p["id"] == dj_id:
-                        p["drinks"] = int(p.get("drinks", 0)) + 1
+                        p["drinks"] = int(p.get("drinks", 0)) + 2
             elif c0 > c1:
                 vote["winners"] = [options[0]["label"]]
-                vote["result_text"] = f"🔥 CERTIFIED BANGER! {dj_name} is safe — everyone else drinks!"
+                vote["result_text"] = f"🔥 CERTIFIED BANGER! {dj_name} is safe — everyone else takes a shot!"
                 for p in self._active_players():
                     if p["id"] != dj_id:
                         p["drinks"] = int(p.get("drinks", 0)) + 1
             else:
                 vote["winners"] = [o["label"] for o in options]
-                vote["result_text"] = "⚖️ SPLIT CROWD! Everybody takes a sip!"
+                vote["result_text"] = "⚖️ SPLIT CROWD! Everybody takes a shot!"
         elif verdict_type == "least_votes_drinks" and len(options) >= 2:
             max_c = max(counts.values())
             min_c = min(counts.values())
@@ -1022,15 +1094,15 @@ class GameEngine:
             vote["winners"] = [w["label"] for w in winners]
             if max_c == min_c:
                 names = " & ".join(o["label"] for o in options)
-                vote["result_text"] = f"⚖️ IT'S A TIE! {names} BOTH drink!"
+                vote["result_text"] = f"⚖️ IT'S A TIE! {names} BOTH take a shot!"
                 for o in options:
                     self._bump_player_drink(o.get("player_id"))
             else:
                 win_names = " & ".join(w["label"] for w in winners)
                 lose_names = " & ".join(l["label"] for l in losers)
-                vote["result_text"] = f"🏆 {win_names} WINS! {lose_names} takes 2 sips!"
+                vote["result_text"] = f"🏆 {win_names} WINS! {lose_names} takes 2 shots!"
                 for l in losers:
-                    self._bump_player_drink(l.get("player_id"))
+                    self._bump_player_drink(l.get("player_id"), amount=2)
         elif verdict_type == "mercy_or_chaos":
             c0 = counts.get("opt-0", 0)
             c1 = counts.get("opt-1", 0)
@@ -1038,16 +1110,16 @@ class GameEngine:
             target_id = vote.get("dj_player_id")
             if c1 > c0:
                 vote["winners"] = [options[1]["label"]]
-                vote["result_text"] = "😈 CHAOS WINS! THE ENTIRE ROOM TAKES 2 SIPS!"
+                vote["result_text"] = "😈 CHAOS WINS! THE ENTIRE ROOM TAKES 2 SHOTS!"
                 for p in self._active_players():
                     p["drinks"] = int(p.get("drinks", 0)) + 2
             elif c0 > c1:
                 vote["winners"] = [options[0]["label"]]
-                vote["result_text"] = f"😇 MERCY WINS! Only {target_name} takes 1 sip!"
+                vote["result_text"] = f"😇 MERCY WINS! Only {target_name} takes 1 shot!"
                 self._bump_player_drink(target_id, amount=1)
             else:
                 vote["winners"] = [o["label"] for o in options]
-                vote["result_text"] = f"⚖️ SPLIT VOTE! {target_name} takes 2 sips and everyone else takes 1!"
+                vote["result_text"] = f"⚖️ SPLIT VOTE! {target_name} takes 2 shots and everyone else takes 1!"
                 for p in self._active_players():
                     p["drinks"] = int(p.get("drinks", 0)) + (2 if p["id"] == target_id else 1)
         elif verdict_type == "shots_per_vote":
@@ -1068,11 +1140,11 @@ class GameEngine:
             vote["winners"] = [o["label"] for o in top]
             names = " & ".join(o["label"] for o in top)
             if len(top) == 1:
-                vote["result_text"] = f"🗳️ THE CROWD CHOSE {names}! Take 2 sips!"
+                vote["result_text"] = f"🗳️ THE CROWD CHOSE {names}! Take 2 shots!"
             else:
-                vote["result_text"] = f"🗳️ TIE BETWEEN {names}! Take 2 sips!"
+                vote["result_text"] = f"🗳️ TIE BETWEEN {names}! Take 2 shots!"
             for o in top:
-                self._bump_player_drink(o.get("player_id"))
+                self._bump_player_drink(o.get("player_id"), amount=2)
 
         # Show the verdict clearly on TV for 30s (configurable) before going to Waiting Screen
         res_dur = max(5, int(self.settings.get("vote_result_seconds", 30)))
@@ -1081,21 +1153,156 @@ class GameEngine:
             self.history[0] = dict(self.current_round)
 
     # ------------------------------------------------------------------
+    # The Bus (Live Phone Higher/Lower Controller — Works for Event & Mini-Game)
+    # ------------------------------------------------------------------
+    def bus_guess(self, choice: str) -> Dict[str, Any]:
+        clean = str(choice or "").strip().lower()
+        if clean not in ("higher", "lower"):
+            raise ValueError("Choice must be 'higher' or 'lower'.")
+
+        with self._lock:
+            # Case 1: Active standalone mini-game "The Bus" (higher_or_lower)
+            if self._active_minigame and getattr(self._active_minigame, "game_id", None) == "higher_or_lower":
+                players = self._active_players()
+                self._active_minigame.action("guess", {"choice": clean}, players)
+                self._save_state()
+                state_out = self.get_public_state()
+                # emit outside lock below
+            elif self.current_round and isinstance(self.current_round.get("bus"), dict):
+                # Case 2: Random Event "GET ON THE BUS!"
+                bus = self.current_round["bus"]
+                if bus.get("status") != "playing":
+                    raise ValueError("Player already escaped The Bus!")
+                if not self._bus_deck:
+                    self._bus_deck = build_standard_deck(shuffle=True)
+
+                old_card = bus["current_card"]
+                new_card = self._bus_deck.pop()
+                old_val = int(old_card["value"])
+                new_val = int(new_card["value"])
+                target_n = int(bus.get("target", 5))
+                p_name = bus.get("player_name", "Player")
+
+                bus["previous_card"] = old_card
+                bus["current_card"] = new_card
+                bus["last_guess"] = clean
+                bus["cards_remaining"] = len(self._bus_deck)
+                bus["last_penalty_sips"] = 0
+
+                now = time.time()
+                if new_val == old_val:
+                    bus["last_outcome"] = "tie"
+                    bus["status_text"] = (
+                        f"{old_card['label']} → {new_card['label']} — EXACT TIE! Safe! "
+                        f"Streak stays {bus['streak']}/{target_n}."
+                    )
+                    bus["trail"] = (bus.get("trail", []) + [new_card])[-6:]
+                elif (clean == "higher" and new_val > old_val) or (clean == "lower" and new_val < old_val):
+                    bus["streak"] = int(bus.get("streak", 0)) + 1
+                    bus["trail"] = (bus.get("trail", []) + [new_card])[-6:]
+                    if bus["streak"] >= target_n:
+                        bus["status"] = "escaped"
+                        bus["last_outcome"] = "escaped"
+                        bus["status_text"] = (
+                            f"🎉 {p_name} HIT {target_n} IN A ROW AND GOT OFF THE BUS! Hand out 3 sips!"
+                        )
+                        self.current_round["display_until"] = now + 12.0
+                        if self.status == "running":
+                            self.next_trigger_at = now + self._compute_next_interval() + 12.0
+                    else:
+                        bus["last_outcome"] = "correct"
+                        bus["status_text"] = (
+                            f"{old_card['label']} → {new_card['label']}! NICE! "
+                            f"{bus['streak']}/{target_n} in a row!"
+                        )
+                else:
+                    bus["streak"] = 0
+                    bus["wrong_guesses"] = int(bus.get("wrong_guesses", 0)) + 1
+                    penalty = bus["wrong_guesses"]
+                    max_sips = int(bus.get("max_sips", 30))
+                    cur_sips = int(bus.get("sips", 0))
+                    if cur_sips + penalty >= max_sips:
+                        final_pen = max(1, max_sips - cur_sips)
+                        bus["last_penalty_sips"] = final_pen
+                        bus["sips"] = max_sips
+                        bus["status"] = "mercy_cap"
+                        bus["last_outcome"] = "mercy_cap"
+                        bus["trail"] = [new_card]
+                        self._bump_player_drink(bus.get("player_id"), amount=final_pen)
+                        bus["status_text"] = (
+                            f"🛑 {max_sips}-SIP MERCY LIMIT! {p_name} takes {final_pen} final sips "
+                            f"and gets off The Bus!"
+                        )
+                        self.current_round["display_until"] = now + 12.0
+                        if self.status == "running":
+                            self.next_trigger_at = now + self._compute_next_interval() + 12.0
+                    else:
+                        bus["last_penalty_sips"] = penalty
+                        bus["next_miss_sips"] = penalty + 1
+                        bus["sips"] = cur_sips + penalty
+                        bus["last_outcome"] = "wrong"
+                        bus["trail"] = [new_card]
+                        self._bump_player_drink(bus.get("player_id"), amount=penalty)
+                        sip_word = "SIP" if penalty == 1 else "SIPS"
+                        bus["status_text"] = (
+                            f"{old_card['label']} → {new_card['label']}! WRONG (#{penalty})! "
+                            f"{p_name} TAKES {penalty} {sip_word} ({bus['sips']}/{max_sips} total) — back to 0/{target_n}!"
+                        )
+
+                if self.history and self.history[0].get("id") == self.current_round.get("id"):
+                    self.history[0] = dict(self.current_round)
+                self._save_state()
+            else:
+                raise ValueError("Nobody is currently on The Bus.")
+        self._emit_change()
+        return self.get_public_state()
+
+    def _timeout_active_bus(self) -> None:
+        changed = False
+        with self._lock:
+            if (
+                self.current_round
+                and isinstance(self.current_round.get("bus"), dict)
+                and self.current_round["bus"].get("status") == "playing"
+            ):
+                now = time.time()
+                bus = self.current_round["bus"]
+                bus["status"] = "time_up"
+                bus["last_outcome"] = "time_up"
+                p_name = bus.get("player_name", "Player")
+                bus["status_text"] = (
+                    f"⏱️ 3 MINUTES UP! {p_name} survived The Bus ({bus.get('sips', 0)} total sips)!"
+                )
+                self.current_round["display_until"] = now + 12.0
+                if self.status == "running":
+                    self.next_trigger_at = now + self._compute_next_interval() + 12.0
+                if self.history and self.history[0].get("id") == self.current_round.get("id"):
+                    self.history[0] = dict(self.current_round)
+                self._save_state()
+                changed = True
+        if changed:
+            self._emit_change()
+
+    # ------------------------------------------------------------------
     # Mini-Games Controller
     # ------------------------------------------------------------------
     def start_minigame(self, game_id: str) -> Dict[str, Any]:
+        started_tunnel = False
+        ended_tunnel = False
         with self._lock:
             players = self._active_players()
             if not players:
                 raise ValueError("Add at least one active player first.")
             mg = create_mini_game(game_id)
             mg.reset(players)
-            # Kick off initial deal / draw / prompt for immediate TV display
-            if game_id == "higher_or_lower":
-                pass
-            elif game_id == "never_have_i_ever":
+            if game_id == "never_have_i_ever":
                 mg.action("next", {}, players)
             self._active_minigame = mg
+            if game_id == "higher_or_lower" and self.settings.get("auto_public_tunnel", True):
+                started_tunnel = True
+            else:
+                ended_tunnel = True
+        self._notify_vote_lifecycle(started_tunnel, ended_tunnel)
         self._emit_change()
         return self.get_public_state()
 
@@ -1109,8 +1316,13 @@ class GameEngine:
         return self.get_public_state()
 
     def stop_minigame(self) -> Dict[str, Any]:
+        was_bus = False
         with self._lock:
+            if self._active_minigame and getattr(self._active_minigame, "game_id", None) == "higher_or_lower":
+                was_bus = True
             self._active_minigame = None
+        if was_bus and self._on_vote_ended:
+            self._on_vote_ended()
         self._emit_change()
         return self.get_public_state()
 

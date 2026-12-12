@@ -825,12 +825,10 @@
 
         const ACTION_BTNS = {
           higher_or_lower: [
-            { label: '▲ Higher', action: 'guess', payload: { choice: 'higher' }, cls: 'btn-success' },
-            { label: '= Same', action: 'guess', payload: { choice: 'same' }, cls: 'btn-accent' },
-            { label: '▼ Lower', action: 'guess', payload: { choice: 'lower' }, cls: 'btn-warning' },
-            { label: '💰 Cash Out', action: 'cash_out', payload: {}, cls: 'btn-primary' },
-            { label: '➡ Next Turn', action: 'next_turn', payload: {}, cls: 'btn-ghost' },
-            { label: '🔄 Reset Deck', action: 'reset', payload: {}, cls: 'btn-ghost' },
+            { label: '▲ Higher', action: 'guess', payload: { choice: 'higher' }, cls: 'btn-success btn-lg' },
+            { label: '▼ Lower', action: 'guess', payload: { choice: 'lower' }, cls: 'btn-warning btn-lg' },
+            { label: '➡ Next Player on Bus', action: 'next_turn', payload: {}, cls: 'btn-primary' },
+            { label: '🔄 Reset Bus', action: 'reset', payload: {}, cls: 'btn-ghost' },
           ],
           kings_cup: [
             { label: '🃏 Draw Next Card', action: 'draw', payload: {}, cls: 'btn-primary btn-lg' },

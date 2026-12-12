@@ -130,22 +130,32 @@ class BaseMiniGame(ABC):
 # ======================================================================
 
 class HigherOrLowerGame(BaseMiniGame):
-    """52-card Higher / Lower / Same drinking game with streak cash-out or bust."""
+    """The Bus — 5-in-a-row Higher or Lower drinking game (escalating sips, max 30 sips / 3 min)."""
 
     game_id = "higher_or_lower"
-    name = "Higher or Lower"
-    icon = "🃏"
-    description = "Guess if the next card is higher, lower, or exact same. Build a streak to hand out sips — bust and drink!"
+    name = "The Bus"
+    icon = "🚌"
+    description = (
+        "Enter The Bus! Scan the TV QR (no login) & hit 5 HIGHER/LOWER cards in a row to escape. "
+        "Each wrong guess adds +1 sip (1, 2, 3...) — stops at 30 sips or 3 minutes!"
+    )
+    target_streak = 5
+    max_sips = 30
+    max_seconds = 180
 
     def __init__(self, players: Optional[Sequence[Any]] = None) -> None:
         self._deck: List[Dict[str, Any]] = []
         self._player_cursor: int = 0
         self._players: List[Dict[str, str]] = []
-        self.phase: str = "ready"  # ready | playing | busted | cashed_out | deck_empty
+        self.phase: str = "ready"  # ready | playing | escaped | mercy_cap | time_up
         self.current_card: Optional[Dict[str, Any]] = None
         self.previous_card: Optional[Dict[str, Any]] = None
         self.current_player: Optional[Dict[str, str]] = None
         self.streak: int = 0
+        self.wrong_guesses: int = 0
+        self.total_sips: int = 0
+        self.started_at: float = time.time()
+        self.ends_at: float = self.started_at + self.max_seconds
         self.jackpot_bonus: int = 0
         self.best_streak: int = 0
         self.best_streak_holder: Optional[str] = None
@@ -187,6 +197,10 @@ class HigherOrLowerGame(BaseMiniGame):
         self.current_card = self._deck.pop()
         self.cards_played = 1
         self.streak = 0
+        self.wrong_guesses = 0
+        self.total_sips = 0
+        self.started_at = time.time()
+        self.ends_at = self.started_at + self.max_seconds
         self.jackpot_bonus = 0
         self.last_guess = None
         self.last_outcome = "started"
@@ -196,20 +210,25 @@ class HigherOrLowerGame(BaseMiniGame):
         self.phase = "playing"
         self.message = (
             f"Opening card is {self.current_card['label']}! "
-            f"{self._player_label()} — Higher, Lower, or Exact Same?"
+            f"{self._player_label()} — Higher or Lower? Hit {self.target_streak} in a row to escape The Bus!"
         )
 
+    def _check_timeout(self) -> None:
+        if self.phase == "playing" and time.time() >= self.ends_at:
+            self.phase = "time_up"
+            self.last_outcome = "time_up"
+            self.message = (
+                f"⏱️ 3 MINUTES UP! {self._player_label()} survived The Bus ({self.total_sips} total sips)!"
+            )
+
     def _available_actions(self) -> List[str]:
+        self._check_timeout()
         if self.phase == "playing":
-            acts = ["guess", "reset"]
-            if self.streak >= 1:
-                acts.insert(1, "cash_out")
-            return acts
-        if self.phase in ("busted", "cashed_out"):
-            return ["next_turn", "reset"]
-        return ["reset"]
+            return ["guess", "next_turn", "reset"]
+        return ["next_turn", "reset"]
 
     def get_state(self) -> Dict[str, Any]:
+        self._check_timeout()
         return {
             "game_id": self.game_id,
             "name": self.name,
@@ -220,8 +239,14 @@ class HigherOrLowerGame(BaseMiniGame):
             "previous_card": dict(self.previous_card) if self.previous_card else None,
             "current_player": dict(self.current_player) if self.current_player else None,
             "streak": self.streak,
-            "pot_sips": max(1, min(6, self.streak + 1)),
-            "potential_give_sips": self.streak + self.jackpot_bonus,
+            "target_streak": self.target_streak,
+            "wrong_guesses": self.wrong_guesses,
+            "next_miss_sips": self.wrong_guesses + 1,
+            "total_sips": self.total_sips,
+            "max_sips": self.max_sips,
+            "ends_at": self.ends_at,
+            "pot_sips": self.wrong_guesses + 1,
+            "potential_give_sips": 3,
             "best_streak": self.best_streak,
             "best_streak_holder": self.best_streak_holder,
             "cards_remaining": len(self._deck),
@@ -254,15 +279,14 @@ class HigherOrLowerGame(BaseMiniGame):
             act = "guess"
 
         if act == "guess":
+            self._check_timeout()
             if self.phase != "playing" or self.current_card is None:
-                raise ValueError("Cannot guess right now — start the next turn or reset the deck.")
+                raise ValueError("This bus ride already ended — start Next Player or Reset!")
             choice = str(data.get("choice", "")).strip().lower()
             if choice not in ("higher", "lower", "same"):
-                raise ValueError("Guess choice must be 'higher', 'lower', or 'same'.")
+                raise ValueError("Guess choice must be 'higher' or 'lower'.")
             if not self._deck:
-                self.phase = "deck_empty"
-                self.message = "Deck is empty! Reset to deal a fresh 52-card deck."
-                return self.get_state()
+                self._deck = build_standard_deck(shuffle=True)
 
             prev = self.current_card
             nxt = self._deck.pop()
@@ -274,49 +298,62 @@ class HigherOrLowerGame(BaseMiniGame):
             self.sips_to_give = 0
 
             pname = self._player_label()
-            is_correct = (
-                (choice == "higher" and nxt["value"] > prev["value"])
-                or (choice == "lower" and nxt["value"] < prev["value"])
-                or (choice == "same" and nxt["value"] == prev["value"])
-            )
-
-            if is_correct:
-                self.streak += 1
-                if self.streak > self.best_streak:
-                    self.best_streak = self.streak
-                    self.best_streak_holder = pname
-
-                if choice == "same":
-                    self.jackpot_bonus += 3
-                    self.last_outcome = "jackpot"
-                    outcome_note = f"EXACT SAME JACKPOT! (+3 bonus sips to hand out!)"
-                else:
-                    self.last_outcome = "correct"
-                    outcome_note = f"CORRECT! Streak is {self.streak}."
-
-                if not self._deck:
-                    self.phase = "deck_empty"
-                    self.sips_to_give = self.streak + self.jackpot_bonus + 3
-                    self.message = (
-                        f"{prev['label']} → {nxt['label']}! {pname} CLEARED THE ENTIRE DECK! "
-                        f"Hand out {self.sips_to_give} sips!"
-                    )
-                else:
-                    self.message = (
-                        f"{prev['label']} → {nxt['label']}! {outcome_note} "
-                        f"Keep going or cash out for {self.streak + self.jackpot_bonus} sips!"
-                    )
-            else:
-                penalty = max(1, min(6, self.streak + 1))
-                self.sips_penalty = penalty
-                self.last_outcome = "wrong"
-                self.phase = "busted"
-                sip_word = "sip" if penalty == 1 else "sips"
-                tie_note = " (Tie breaks against you!)" if nxt["value"] == prev["value"] else ""
+            if nxt["value"] == prev["value"] and choice != "same":
+                self.last_outcome = "tie"
                 self.message = (
-                    f"{prev['label']} → {nxt['label']}! BUSTED{tie_note} "
-                    f"{pname} takes {penalty} {sip_word}!"
+                    f"{prev['label']} → {nxt['label']} — EXACT TIE! Safe! "
+                    f"Streak stays {self.streak}/{self.target_streak}."
                 )
+            else:
+                is_correct = (
+                    (choice == "higher" and nxt["value"] > prev["value"])
+                    or (choice == "lower" and nxt["value"] < prev["value"])
+                    or (choice == "same" and nxt["value"] == prev["value"])
+                )
+                if is_correct:
+                    self.streak += 1
+                    if self.streak > self.best_streak:
+                        self.best_streak = self.streak
+                        self.best_streak_holder = pname
+
+                    if self.streak >= self.target_streak:
+                        self.phase = "escaped"
+                        self.last_outcome = "escaped"
+                        self.sips_to_give = 3
+                        self.message = (
+                            f"🎉 {pname} HIT {self.target_streak} IN A ROW AND GOT OFF THE BUS! "
+                            f"Hand out 3 sips!"
+                        )
+                    else:
+                        self.last_outcome = "correct"
+                        self.message = (
+                            f"{prev['label']} → {nxt['label']}! NICE! "
+                            f"Streak: {self.streak}/{self.target_streak}!"
+                        )
+                else:
+                    self.wrong_guesses += 1
+                    penalty = self.wrong_guesses
+                    if self.total_sips + penalty >= self.max_sips:
+                        penalty = max(1, self.max_sips - self.total_sips)
+                        self.sips_penalty = penalty
+                        self.total_sips = self.max_sips
+                        self.streak = 0
+                        self.phase = "mercy_cap"
+                        self.last_outcome = "mercy_cap"
+                        self.message = (
+                            f"🛑 30-SIP MERCY LIMIT REACHED! {pname} takes {penalty} final sips "
+                            f"({self.max_sips} total) and gets off The Bus!"
+                        )
+                    else:
+                        self.sips_penalty = penalty
+                        self.total_sips += penalty
+                        self.streak = 0
+                        self.last_outcome = "wrong"
+                        sip_word = "sip" if penalty == 1 else "sips"
+                        self.message = (
+                            f"{prev['label']} → {nxt['label']}! WRONG (#{self.wrong_guesses})! "
+                            f"{pname} takes {penalty} {sip_word} ({self.total_sips}/{self.max_sips} total) — back to 0/{self.target_streak}!"
+                        )
 
             self.history.insert(
                 0,
@@ -364,27 +401,25 @@ class HigherOrLowerGame(BaseMiniGame):
             return self.get_state()
 
         if act == "next_turn":
-            if self.phase not in ("busted", "cashed_out", "playing"):
-                raise ValueError("Deck is finished — reset to deal a fresh deck.")
             self._advance_player()
             self.streak = 0
+            self.wrong_guesses = 0
+            self.total_sips = 0
+            self.started_at = time.time()
+            self.ends_at = self.started_at + self.max_seconds
             self.jackpot_bonus = 0
             self.sips_penalty = 0
             self.sips_to_give = 0
             self.last_guess = None
             if not self._deck:
                 self._deck = build_standard_deck(shuffle=True)
-                self.current_card = self._deck.pop()
-                self.previous_card = None
-                self.cards_played = 1
-                reshuffle_note = "Fresh deck shuffled! "
-            else:
-                reshuffle_note = ""
+            self.current_card = self._deck.pop()
+            self.previous_card = None
             self.phase = "playing"
             self.last_outcome = "next_turn"
             self.message = (
-                f"{reshuffle_note}{self._player_label()} is up! "
-                f"Card on table: {self.current_card['label']} — Higher, Lower, or Same?"
+                f"{self._player_label()} is now ON THE BUS! "
+                f"Card on table: {self.current_card['label']} — Higher or Lower?"
             )
             return self.get_state()
 

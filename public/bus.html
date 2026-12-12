@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>The Bus — Live Controller</title>
+  <link rel="stylesheet" href="/bus.css" />
+</head>
+<body>
+  <div class="bus-shell">
+    <header class="bus-header">
+      <div class="brand-row">
+        <span id="conn-dot" class="conn-dot"></span>
+        <span class="brand-name">🚌 THE BUS</span>
+      </div>
+      <span id="bus-timer-pill" class="timer-pill">03:00</span>
+    </header>
+
+    <!-- Standby (nobody on the bus right now) -->
+    <main id="view-standby" class="card standby-card">
+      <div class="big-emoji">🚌</div>
+      <h1>NO ONE ON THE BUS</h1>
+      <p class="sub-text">
+        Keep this tab open — as soon as someone gets put on <strong>The Bus</strong>, the Higher / Lower buttons will appear right here!
+      </p>
+    </main>
+
+    <!-- Active Bus Controller -->
+    <main id="view-bus" class="card bus-card hidden">
+      <div class="rider-row">
+        <span id="rider-pill" class="rider-pill">🎯 PLAYER IS ON THE BUS</span>
+      </div>
+
+      <!-- 5-Step Progress Track -->
+      <div id="bus-pips" class="bus-pips"></div>
+      <div id="bus-streak-label" class="streak-label">0 / 5 IN A ROW</div>
+
+      <!-- Current Playing Card -->
+      <div id="bus-card-slot" class="card-slot"></div>
+
+      <!-- Live Feedback Banner -->
+      <div id="bus-feedback" class="feedback-box">Guess HIGHER or LOWER!</div>
+
+      <!-- Giant Thumb Buttons -->
+      <div id="bus-buttons" class="btn-grid">
+        <button id="btn-higher" type="button" class="guess-btn btn-higher">
+          <span class="arrow">▲</span>
+          <span>HIGHER</span>
+        </button>
+        <button id="btn-lower" type="button" class="guess-btn btn-lower">
+          <span class="arrow">▼</span>
+          <span>LOWER</span>
+        </button>
+      </div>
+
+      <!-- Sips & Safety Limits -->
+      <div class="stats-bar">
+        <span>🍺 Sips: <strong id="bus-sips">0 / 30</strong></span>
+        <span>•</span>
+        <span>Next miss: <strong id="bus-next-miss">1 sip</strong></span>
+      </div>
+    </main>
+  </div>
+
+  <script src="/bus.js"></script>
+</body>
+</html>

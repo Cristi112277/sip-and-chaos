@@ -103,6 +103,29 @@
           </div>
         </div>
 
+        <!-- Live Bus Arena (5-in-a-row Higher/Lower + scannable /bus QR code) -->
+        <div id="bus-arena" class="bus-arena hidden">
+          <div class="bus-main-col">
+            <div class="vote-status-row">
+              <span id="tv-bus-status" class="vote-status-pill">🚌 ON THE BUS</span>
+              <span id="tv-bus-timer" class="vote-countdown">03:00</span>
+              <span id="tv-bus-sips" class="vote-total">🍺 0 / 30 sips • Next miss: 1 sip</span>
+            </div>
+            <div id="tv-bus-pips" class="tv-bus-pips"></div>
+            <div class="bus-card-row">
+              <div id="tv-bus-card-slot"></div>
+              <div id="tv-bus-feedback" class="tv-bus-feedback">Scan the QR &amp; guess HIGHER or LOWER!</div>
+            </div>
+          </div>
+
+          <div class="vote-qr-col">
+            <img id="tv-bus-qr" class="qr-img" src="/api/qr.svg" alt="Scan to Play The Bus" />
+            <div class="qr-caption">SCAN TO PLAY</div>
+            <div id="tv-bus-net-badge" class="net-badge">📶 Same Wi-Fi</div>
+            <div id="tv-bus-url" class="qr-url"></div>
+          </div>
+        </div>
+
         <!-- Club Equalizer Bars (shown on Music events) -->
         <div id="music-eq" class="eq-bars hidden" aria-hidden="true">
           <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>

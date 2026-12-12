@@ -565,6 +565,7 @@ input[type="range"] {
 }
 .cat-music { background: rgba(232, 121, 249, 0.24); color: #f5d0fe; }
 .cat-vote { background: rgba(163, 230, 53, 0.22); color: #d9f99d; }
+.cat-bus { background: rgba(251, 191, 36, 0.24); color: #fde68a; }
 .cat-action { background: rgba(239, 68, 68, 0.22); color: #fca5a5; }
 .cat-social { background: rgba(245, 158, 11, 0.22); color: #fde68a; }
 .cat-duel { background: rgba(236, 72, 153, 0.22); color: #f9a8d4; }

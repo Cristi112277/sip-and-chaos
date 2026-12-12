@@ -184,6 +184,17 @@
   const tvVoteNetBadge = document.getElementById('tv-vote-net-badge');
   const tvVoteUrl = document.getElementById('tv-vote-url');
 
+  const busArena = document.getElementById('bus-arena');
+  const tvBusStatus = document.getElementById('tv-bus-status');
+  const tvBusTimer = document.getElementById('tv-bus-timer');
+  const tvBusSips = document.getElementById('tv-bus-sips');
+  const tvBusPips = document.getElementById('tv-bus-pips');
+  const tvBusCardSlot = document.getElementById('tv-bus-card-slot');
+  const tvBusFeedback = document.getElementById('tv-bus-feedback');
+  const tvBusQr = document.getElementById('tv-bus-qr');
+  const tvBusNetBadge = document.getElementById('tv-bus-net-badge');
+  const tvBusUrl = document.getElementById('tv-bus-url');
+
   const cornerQrDock = document.getElementById('corner-qr-dock');
   const dockQrImg = document.getElementById('dock-qr-img');
   const dockNetBadge = document.getElementById('dock-net-badge');
@@ -303,9 +314,10 @@
   }
 
   const CATEGORY_LABELS = {
-    solo: 'SOLO DRINK',
+    solo: 'SOLO SHOT',
     music: 'MUSIC EVENT',
     vote: 'CROWD VOTE',
+    bus: 'THE BUS',
     action: 'ACTION CHALLENGE',
     social: 'GROUP EVENT',
     duel: 'HEAD-TO-HEAD',
@@ -314,10 +326,13 @@
   };
 
   let lastQrUrl = '';
+  let lastBusQrUrl = '';
   let playedVerdictForRound = null;
+  let lastBusOutcomeKey = '';
 
   function syncQrWidgets(state) {
     const url = state.vote_url || `${window.location.origin}/vote`;
+    const busUrl = state.bus_url || `${window.location.origin}/bus`;
     const isPublic = Boolean(state.is_public_vote_url);
     const tStatus = state.tunnel?.status || 'off';
     if (url !== lastQrUrl) {
@@ -326,9 +341,17 @@
       if (tvVoteQr) tvVoteQr.src = qrSrc;
       if (dockQrImg) dockQrImg.src = qrSrc;
     }
+    if (busUrl !== lastBusQrUrl) {
+      lastBusQrUrl = busUrl;
+      if (tvBusQr) tvBusQr.src = `/api/qr.svg?url=${encodeURIComponent(busUrl)}`;
+    }
     const shortUrl = url.replace(/^https?:\/\//, '');
+    const shortBusUrl = busUrl.replace(/^https?:\/\//, '');
     if (tvVoteUrl) {
       tvVoteUrl.textContent = tStatus === 'starting' ? 'Opening 4G/5G link...' : shortUrl;
+    }
+    if (tvBusUrl) {
+      tvBusUrl.textContent = tStatus === 'starting' ? 'Opening 4G/5G link...' : shortBusUrl;
     }
     if (dockQrUrl) dockQrUrl.textContent = shortUrl;
 
@@ -338,7 +361,7 @@
         : isPublic
         ? '🌐 4G/5G Ready'
         : '📶 Same Wi-Fi';
-    [tvVoteNetBadge, dockNetBadge].forEach((el) => {
+    [tvVoteNetBadge, tvBusNetBadge, dockNetBadge].forEach((el) => {
       if (!el) return;
       el.textContent = badgeText;
       el.classList.toggle('public', isPublic);
@@ -392,15 +415,42 @@
 
     if (!mgStageBody) return;
     if (mg.game_id === 'higher_or_lower') {
+      const busUrl = latestState?.bus_url || `${window.location.origin}/bus`;
+      const isPub = Boolean(latestState?.is_public_vote_url);
+      const tStatus = latestState?.tunnel?.status || 'off';
+      const qrSrc = `/api/qr.svg?url=${encodeURIComponent(busUrl)}`;
+      const badgeTxt = tStatus === 'starting' ? '⏳ Opening 4G/5G...' : isPub ? '🌐 4G/5G Ready' : '📶 Same Wi-Fi';
+      const target = mg.target_streak || 5;
+      let pips = '';
+      for (let i = 0; i < target; i++) {
+        pips += `<div class="tv-pip ${i < (mg.streak || 0) ? 'filled' : ''}"></div>`;
+      }
+      const pName = mg.current_player?.name || 'Active Player';
+      const remTime = mg.ends_at ? formatMMSS(Math.max(0, mg.ends_at - serverNow())) : '03:00';
+      const fbCls =
+        mg.last_outcome === 'escaped' ? 'win' : mg.last_outcome === 'correct' ? 'ok' : mg.last_outcome === 'wrong' || mg.last_outcome === 'mercy_cap' ? 'bad' : '';
       mgStageBody.innerHTML = `
-        <div class="mg-player-pill">🎯 ${escapeHtml(mg.current_player || 'Next Player')}</div>
-        ${renderPlayingCard(mg.current_card)}
-        <div class="mg-stats-row">
-          <div class="mg-stat">🔥 Streak: ${mg.streak || 0}</div>
-          <div class="mg-stat">🍺 Pot: ${mg.pot_sips || 1} sips</div>
-          <div class="mg-stat">🃏 Left: ${mg.cards_remaining ?? 52}</div>
+        <div class="mg-player-pill">🚌 ${escapeHtml(pName)} IS ON THE BUS • ${mg.streak || 0}/${target} IN A ROW</div>
+        <div class="bus-arena" style="width:100%; margin-top: 6px;">
+          <div class="bus-main-col">
+            <div class="vote-status-row">
+              <span class="vote-status-pill ${mg.phase !== 'playing' ? 'closed' : ''}">${mg.phase === 'playing' ? '🚌 GUESS HIGHER OR LOWER' : '🏁 RIDE ENDED'}</span>
+              <span class="vote-countdown" id="mg-bus-timer">${remTime}</span>
+              <span class="vote-total">🍺 ${mg.total_sips || 0} / ${mg.max_sips || 30} sips • Next miss: ${mg.next_miss_sips || 1}</span>
+            </div>
+            <div class="tv-bus-pips">${pips}</div>
+            <div class="bus-card-row">
+              ${renderPlayingCard(mg.current_card)}
+              <div class="tv-bus-feedback ${fbCls}">${escapeHtml(mg.message || 'Scan the QR & guess HIGHER or LOWER!')}</div>
+            </div>
+          </div>
+          <div class="vote-qr-col">
+            <img class="qr-img" src="${qrSrc}" alt="Scan to Play The Bus" />
+            <div class="qr-caption">SCAN TO PLAY</div>
+            <div class="net-badge ${isPub ? 'public' : ''}">${badgeTxt}</div>
+            <div class="qr-url">${escapeHtml(tStatus === 'starting' ? 'Opening 4G/5G link...' : busUrl.replace(/^https?:\/\//, ''))}</div>
+          </div>
         </div>
-        <div class="mg-message-box">${escapeHtml(mg.message || 'Guess Higher, Lower, or Same!')}</div>
       `;
     } else if (mg.game_id === 'kings_cup') {
       const kings = Number(mg.kings_drawn || 0);
@@ -562,10 +612,59 @@
 
     if (cornerQrDock) {
       const showingVoteArena =
-        currentVisualMode === 'round' && Boolean(state.current_round && state.current_round.vote);
+        currentVisualMode === 'round' &&
+        Boolean(state.current_round && (state.current_round.vote || state.current_round.bus));
       const isAutoOnlyOff =
         state.settings?.auto_public_tunnel !== false && !state.is_public_vote_url;
       cornerQrDock.classList.toggle('hidden', showingVoteArena || isAutoOnlyOff);
+    }
+
+    // Render Live Bus Arena if current round is "GET ON THE BUS!"
+    if (busArena && currentVisualMode === 'round' && state.current_round && state.current_round.bus) {
+      const r = state.current_round;
+      const b = r.bus;
+      busArena.classList.remove('hidden');
+      const isPlaying = b.status === 'playing';
+      if (tvBusStatus) {
+        tvBusStatus.textContent = isPlaying ? `🚌 ${b.player_name} — ${b.streak}/${b.target || 5} IN A ROW` : '🏁 BUS RIDE COMPLETE';
+        tvBusStatus.classList.toggle('closed', !isPlaying);
+      }
+      if (tvBusSips) {
+        const nm = b.next_miss_sips || 1;
+        tvBusSips.textContent = `🍺 ${b.sips || 0} / ${b.max_sips || 30} sips • Next miss: ${nm} ${nm === 1 ? 'sip' : 'sips'}`;
+      }
+      if (tvBusPips) {
+        const target = b.target || 5;
+        let html = '';
+        for (let i = 0; i < target; i++) {
+          html += `<div class="tv-pip ${i < (b.streak || 0) ? 'filled' : ''}"></div>`;
+        }
+        tvBusPips.innerHTML = html;
+      }
+      if (tvBusCardSlot) {
+        tvBusCardSlot.innerHTML = renderPlayingCard(b.current_card);
+      }
+      if (tvBusFeedback) {
+        tvBusFeedback.textContent = b.status_text || '';
+        tvBusFeedback.className = 'tv-bus-feedback';
+        if (b.last_outcome === 'escaped') tvBusFeedback.classList.add('win');
+        else if (b.last_outcome === 'correct') tvBusFeedback.classList.add('ok');
+        else if (b.last_outcome === 'wrong' || b.last_outcome === 'mercy_cap') tvBusFeedback.classList.add('bad');
+      }
+      const outcomeKey = `${r.id}-${b.streak}-${b.sips}-${b.status}`;
+      if (outcomeKey !== lastBusOutcomeKey && b.last_outcome) {
+        lastBusOutcomeKey = outcomeKey;
+        if (b.last_outcome === 'escaped') {
+          burstConfetti(true);
+          playEventFanfare();
+        } else if (b.last_outcome === 'correct') {
+          playSoloChime();
+        } else if (b.last_outcome === 'wrong' || b.last_outcome === 'mercy_cap') {
+          playBuzzer();
+        }
+      }
+    } else if (busArena) {
+      busArena.classList.add('hidden');
     }
 
     // Render Live Voting Arena if current round is a vote
@@ -687,7 +786,21 @@
         }
       }
 
-      // 2b. Live voting countdown (MM:SS for 1:30 vote + 30s results)
+      // 2b. Live voting & Bus countdowns
+      if (currentVisualMode === 'round' && r && r.bus && tvBusTimer) {
+        if (r.bus.status === 'playing' && r.bus.ends_at) {
+          tvBusTimer.textContent = formatMMSS(Math.max(0, r.bus.ends_at - now));
+        } else {
+          tvBusTimer.textContent = 'DONE';
+        }
+      }
+      if (currentVisualMode === 'minigame' && latestState.active_minigame?.game_id === 'higher_or_lower') {
+        const mgTimerEl = document.getElementById('mg-bus-timer');
+        const mg = latestState.active_minigame;
+        if (mgTimerEl && mg.ends_at) {
+          mgTimerEl.textContent = mg.phase === 'playing' ? formatMMSS(Math.max(0, mg.ends_at - now)) : 'DONE';
+        }
+      }
       if (currentVisualMode === 'round' && r && r.vote && tvVoteCountdown) {
         if (r.vote.status === 'open') {
           const rem = Math.max(0, r.vote.closes_at - now);
