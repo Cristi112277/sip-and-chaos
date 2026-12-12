@@ -385,11 +385,12 @@
     if (!card) {
       return `<div class="playing-card back">🃏</div>`;
     }
-    const isRed = card.suit === '♥' || card.suit === '♦' || card.color === 'red';
+    const sym = card.suit_symbol || card.suit || '';
+    const isRed = sym === '♥' || sym === '♦' || card.color === 'red';
     return `
       <div class="playing-card ${isRed ? 'red' : ''}">
         <div class="card-rank">${escapeHtml(card.rank || '?')}</div>
-        <div class="card-suit">${escapeHtml(card.suit || '')}</div>
+        <div class="card-suit">${escapeHtml(sym)}</div>
       </div>`;
   }
 
@@ -457,14 +458,16 @@
       const crowns = '👑'.repeat(kings) + '⚪'.repeat(Math.max(0, 4 - kings));
       const ruleTitle = mg.current_rule?.title || 'DRAW A CARD';
       const ruleDesc = mg.current_rule?.description || mg.message || 'Host draws the next card!';
+      const drawerName = typeof mg.current_player === 'object' ? (mg.current_player?.name || 'Next Drawer') : (mg.current_player || 'Next Drawer');
+      const thumbName = typeof mg.thumb_master === 'object' ? mg.thumb_master?.name : mg.thumb_master;
       mgStageBody.innerHTML = `
-        <div class="mg-player-pill">👑 ${escapeHtml(mg.current_player || 'Next Drawer')} • Kings: ${crowns} (${kings}/4)</div>
+        <div class="mg-player-pill">👑 ${escapeHtml(drawerName)} • Kings: ${crowns} (${kings}/4)</div>
         ${renderPlayingCard(mg.current_card)}
         <h2 class="mg-prompt-big">${escapeHtml(ruleTitle)}</h2>
         <div class="mg-message-box">${escapeHtml(ruleDesc)}</div>
         <div class="mg-stats-row">
           <div class="mg-stat">🃏 Cards Left: ${mg.cards_remaining ?? 52}</div>
-          ${mg.thumb_master ? `<div class="mg-stat">👍 Thumb Master: ${escapeHtml(mg.thumb_master)}</div>` : ''}
+          ${thumbName ? `<div class="mg-stat">👍 Thumb Master: ${escapeHtml(thumbName)}</div>` : ''}
         </div>
       `;
     } else if (mg.game_id === 'never_have_i_ever') {
@@ -476,11 +479,13 @@
     } else if (mg.game_id === 'chaos_roulette') {
       const spin = mg.last_spin;
       const segs = mg.wheel_segments || [];
+      const targetName = spin?.target_player?.name || '';
       mgStageBody.innerHTML = `
+        ${targetName ? `<div class="mg-player-pill">🎯 TARGET: ${escapeHtml(targetName)}</div>` : ''}
         <div class="roulette-result-box">
           <div class="round-icon">${escapeHtml(spin?.icon || '🎡')}</div>
           <h2 class="mg-prompt-big">${escapeHtml(spin ? spin.label : 'READY TO SPIN!')}</h2>
-          <div class="mg-message-box" style="margin: 12px auto 0;">${escapeHtml(spin?.prompt || mg.message || 'Hit Spin in Admin!')}</div>
+          <div class="mg-message-box" style="margin: 12px auto 0;">${escapeHtml(spin?.message || mg.message || 'Hit Spin in Admin!')}</div>
         </div>
         <div class="roulette-slices">
           ${segs.map((s) => `<span class="roulette-slice ${spin && spin.segment_id === s.id ? 'active' : ''}">${escapeHtml(s.icon || '')} ${escapeHtml(s.label)}</span>`).join('')}
@@ -697,6 +702,10 @@
         (a, b) => ((v.counts && v.counts[b.id]) || 0) - ((v.counts && v.counts[a.id]) || 0)
       );
       if (tvVoteBars) {
+        if (!tvVoteBars._scrollState || tvVoteBars._scrollState.roundId !== r.id) {
+          tvVoteBars._scrollState = { roundId: r.id, pos: 0, pauseUntil: performance.now() + 1800, lastTs: performance.now() };
+        }
+        const savedPos = tvVoteBars._scrollState.pos || 0;
         tvVoteBars.innerHTML = sortedOpts
           .map((opt) => {
             const c = (v.counts && v.counts[opt.id]) || 0;
@@ -710,6 +719,7 @@
               </div>`;
           })
           .join('');
+        tvVoteBars.scrollTop = savedPos;
       }
     } else if (voteArena) {
       voteArena.classList.add('hidden');

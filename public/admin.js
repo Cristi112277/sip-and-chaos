@@ -819,7 +819,7 @@
         mgAdminSummary.textContent =
           activeMg.current_prompt ||
           activeMg.current_rule?.title ||
-          activeMg.last_spin?.prompt ||
+          activeMg.last_spin?.message ||
           activeMg.message ||
           'Live on TV!';
 

@@ -115,15 +115,16 @@
 
     // Card (only re-animate when card changes)
     const c = bus.current_card;
-    const cardKey = c ? `${c.rank}${c.suit}-${bus.streak}-${bus.sips}` : 'none';
+    const sym = c ? (c.suit_symbol || c.suit || '') : '';
+    const cardKey = c ? `${c.rank}${sym}-${bus.streak}-${bus.sips}` : 'none';
     if (cardKey !== lastCardKey) {
       lastCardKey = cardKey;
       if (c) {
-        const isRed = c.suit === '♥' || c.suit === '♦' || c.color === 'red';
+        const isRed = sym === '♥' || sym === '♦' || c.color === 'red';
         busCardSlot.innerHTML = `
           <div class="playing-card ${isRed ? 'red' : ''}">
             <div class="rank">${escapeHtml(c.rank)}</div>
-            <div class="suit">${escapeHtml(c.suit)}</div>
+            <div class="suit">${escapeHtml(sym)}</div>
           </div>`;
       }
     }

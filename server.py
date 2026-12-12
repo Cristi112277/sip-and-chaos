@@ -295,6 +295,9 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:
         msg = format % args if args else format
+        # Skip noisy unchanged state-poll ticks so server.log stays clean all night
+        if '"GET /api/state?since=' in msg and ' 200 ' in msg:
+            return
         server_log(f"HTTP {self.client_address[0]} {msg}")
 
     # ------------------------------------------------------------------
@@ -581,15 +584,15 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
             if path == "/api/players":
                 if "names" in body and isinstance(body["names"], list):
                     added = engine.add_players_bulk([str(n) for n in body["names"]])
-                    self._send_json({"added": added, "state": engine.get_public_state()}, HTTPStatus.CREATED)
+                    self._send_json({"added": added, "state": build_full_state()}, HTTPStatus.CREATED)
                 else:
                     player = engine.add_player(str(body.get("name", "")))
-                    self._send_json({"player": player, "state": engine.get_public_state()}, HTTPStatus.CREATED)
+                    self._send_json({"player": player, "state": build_full_state()}, HTTPStatus.CREATED)
                 return
 
             if path == "/api/events":
                 evt = engine.add_event(body)
-                self._send_json({"event": evt, "state": engine.get_public_state()}, HTTPStatus.CREATED)
+                self._send_json({"event": evt, "state": build_full_state()}, HTTPStatus.CREATED)
                 return
 
             if path == "/api/game/start":
@@ -716,19 +719,19 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/settings":
                 settings = engine.update_settings(body)
-                self._send_json({"settings": settings, "state": engine.get_public_state()})
+                self._send_json({"settings": settings, "state": build_full_state()})
                 return
 
             if path.startswith("/api/players/"):
                 player_id = path.split("/api/players/", 1)[1].strip("/")
                 player = engine.update_player(player_id, body)
-                self._send_json({"player": player, "state": engine.get_public_state()})
+                self._send_json({"player": player, "state": build_full_state()})
                 return
 
             if path.startswith("/api/events/"):
                 event_id = path.split("/api/events/", 1)[1].strip("/")
                 evt = engine.update_event(event_id, body)
-                self._send_json({"event": evt, "state": engine.get_public_state()})
+                self._send_json({"event": evt, "state": build_full_state()})
                 return
 
             self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
@@ -751,13 +754,13 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
             if path.startswith("/api/players/"):
                 player_id = path.split("/api/players/", 1)[1].strip("/")
                 engine.delete_player(player_id)
-                self._send_json({"ok": True, "state": engine.get_public_state()})
+                self._send_json({"ok": True, "state": build_full_state()})
                 return
 
             if path.startswith("/api/events/"):
                 event_id = path.split("/api/events/", 1)[1].strip("/")
                 engine.delete_event(event_id)
-                self._send_json({"ok": True, "state": engine.get_public_state()})
+                self._send_json({"ok": True, "state": build_full_state()})
                 return
 
             self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)

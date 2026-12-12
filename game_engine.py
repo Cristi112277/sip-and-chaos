@@ -239,6 +239,7 @@ class GameEngine:
 
                 if (
                     self.status == "running"
+                    and self._active_minigame is None
                     and self.next_trigger_at is not None
                     and now >= self.next_trigger_at
                 ):
@@ -464,9 +465,10 @@ class GameEngine:
                 print(f"[GameEngine] on_vote_started error: {exc}")
 
     def extend_active_vote_on_tunnel_ready(self) -> None:
-        """Give guests the full vote window once the auto-started 4G/5G tunnel finishes connecting."""
+        """Give guests the full vote or Bus window once the auto-started 4G/5G tunnel finishes connecting."""
         changed = False
         with self._lock:
+            now = time.time()
             r = self.current_round
             if (
                 r
@@ -474,7 +476,6 @@ class GameEngine:
                 and r["vote"].get("status") == "open"
                 and self._vote_timer_extended_round_id != r.get("id")
             ):
-                now = time.time()
                 dur = int(r["vote"].get("duration_seconds", 90))
                 res_dur = max(5, int(self.settings.get("vote_result_seconds", 30)))
                 old_close = float(r["vote"].get("closes_at", now))
@@ -486,6 +487,19 @@ class GameEngine:
                     self.next_trigger_at += delta
                 self._vote_timer_extended_round_id = r.get("id")
                 changed = True
+            elif (
+                r
+                and isinstance(r.get("bus"), dict)
+                and r["bus"].get("status") == "playing"
+                and self._vote_timer_extended_round_id != r.get("id")
+            ):
+                r["bus"]["ends_at"] = now + float(r["bus"].get("max_seconds", 180))
+                self._vote_timer_extended_round_id = r.get("id")
+                changed = True
+            elif self._active_minigame and getattr(self._active_minigame, "game_id", None) == "higher_or_lower":
+                if getattr(self._active_minigame, "phase", None) == "playing":
+                    self._active_minigame.ends_at = now + float(getattr(self._active_minigame, "max_seconds", 180))
+                    changed = True
         if changed:
             self._emit_change()
 
@@ -1348,6 +1362,8 @@ class GameEngine:
             if self._active_minigame and getattr(self._active_minigame, "game_id", None) == "higher_or_lower":
                 was_bus = True
             self._active_minigame = None
+            if self.status == "running":
+                self.next_trigger_at = time.time() + self._compute_next_interval()
         if was_bus and self._on_vote_ended:
             self._on_vote_ended()
         self._emit_change()
