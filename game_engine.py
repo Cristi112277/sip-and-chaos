@@ -424,10 +424,23 @@ class GameEngine:
             "round_counter": self.round_counter,
             "active_curse": self.active_curse,
         }
-        tmp_path = STATE_FILE + ".tmp"
+        tmp_path = f"{STATE_FILE}.{threading.get_ident()}.tmp"
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
-        os.replace(tmp_path, STATE_FILE)
+        for attempt in range(5):
+            try:
+                os.replace(tmp_path, STATE_FILE)
+                return
+            except PermissionError:
+                if attempt == 4:
+                    with open(STATE_FILE, "w", encoding="utf-8") as f:
+                        json.dump(payload, f, indent=2, ensure_ascii=False)
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+                    return
+                time.sleep(0.05)
 
     def _emit_change(self) -> None:
         if self._on_change:

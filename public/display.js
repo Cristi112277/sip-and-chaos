@@ -469,17 +469,19 @@
     }
 
     // Render Live Voting Arena if current round is a vote
-    if (currentVisualMode === 'round' && state.current_round && state.current_round.vote) {
+    if (voteArena && currentVisualMode === 'round' && state.current_round && state.current_round.vote) {
       const r = state.current_round;
       const v = r.vote;
       voteArena.classList.remove('hidden');
       const isOpen = v.status === 'open';
-      tvVoteStatus.textContent = isOpen ? '🗳️ VOTING OPEN' : '🏁 RESULTS IN!';
-      tvVoteStatus.classList.toggle('closed', !isOpen);
+      if (tvVoteStatus) {
+        tvVoteStatus.textContent = isOpen ? '🗳️ VOTING OPEN' : '🏁 RESULTS IN!';
+        tvVoteStatus.classList.toggle('closed', !isOpen);
+      }
       const total = v.total_votes || 0;
-      tvVoteTotal.textContent = `${total} ${total === 1 ? 'vote' : 'votes'}`;
+      if (tvVoteTotal) tvVoteTotal.textContent = `${total} ${total === 1 ? 'vote' : 'votes'}`;
 
-      if (!isOpen && v.result_text) {
+      if (!isOpen && v.result_text && tvVoteVerdict) {
         tvVoteVerdict.classList.remove('hidden');
         tvVoteVerdict.textContent = v.result_text;
         if (playedVerdictForRound !== r.id) {
@@ -487,7 +489,7 @@
           burstConfetti(true);
           playEventFanfare();
         }
-      } else {
+      } else if (tvVoteVerdict) {
         tvVoteVerdict.classList.add('hidden');
       }
 
@@ -495,19 +497,21 @@
       const sortedOpts = [...(v.options || [])].sort(
         (a, b) => ((v.counts && v.counts[b.id]) || 0) - ((v.counts && v.counts[a.id]) || 0)
       );
-      tvVoteBars.innerHTML = sortedOpts
-        .map((opt) => {
-          const c = (v.counts && v.counts[opt.id]) || 0;
-          const pct = total > 0 ? Math.round((c / total) * 100) : 0;
-          const isWin = !isOpen && winners.has(opt.label);
-          return `
-            <div class="tv-bar-row ${isWin ? 'winner' : ''}">
-              <div class="tv-bar-fill" style="width: ${pct}%"></div>
-              <span class="tv-bar-name">${isWin ? '👑 ' : ''}${escapeHtml(opt.label)}</span>
-              <span class="tv-bar-val">${c} (${pct}%)</span>
-            </div>`;
-        })
-        .join('');
+      if (tvVoteBars) {
+        tvVoteBars.innerHTML = sortedOpts
+          .map((opt) => {
+            const c = (v.counts && v.counts[opt.id]) || 0;
+            const pct = total > 0 ? Math.round((c / total) * 100) : 0;
+            const isWin = !isOpen && winners.has(opt.label);
+            return `
+              <div class="tv-bar-row ${isWin ? 'winner' : ''}">
+                <div class="tv-bar-fill" style="width: ${pct}%"></div>
+                <span class="tv-bar-name">${isWin ? '👑 ' : ''}${escapeHtml(opt.label)}</span>
+                <span class="tv-bar-val">${c} (${pct}%)</span>
+              </div>`;
+          })
+          .join('');
+      }
     } else if (voteArena) {
       voteArena.classList.add('hidden');
     }
@@ -691,5 +695,9 @@
     .then((r) => r.json())
     .then(renderState)
     .catch(() => {});
-  window.addEventListener('load', () => setTimeout(connectSSE, 100));
+  if (document.readyState === 'complete') {
+    setTimeout(connectSSE, 100);
+  } else {
+    window.addEventListener('load', () => setTimeout(connectSSE, 100));
+  }
 })();

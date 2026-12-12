@@ -10,6 +10,7 @@ import secrets
 import socket
 import threading
 import time
+import traceback
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional, Tuple
@@ -346,7 +347,7 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(content)))
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", "no-store, max-age=0")
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(content)
@@ -534,28 +535,33 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
 
             if path == "/api/game/start":
                 immediate = bool(body.get("immediate", True))
-                state = engine.start_game(immediate=immediate)
-                self._send_json(state)
+                engine.start_game(immediate=immediate)
+                self._send_json(build_full_state())
                 return
 
             if path == "/api/game/pause":
-                self._send_json(engine.pause_game())
+                engine.pause_game()
+                self._send_json(build_full_state())
                 return
 
             if path == "/api/game/resume":
-                self._send_json(engine.resume_game())
+                engine.resume_game()
+                self._send_json(build_full_state())
                 return
 
             if path == "/api/game/stop":
-                self._send_json(engine.stop_game())
+                engine.stop_game()
+                self._send_json(build_full_state())
                 return
 
             if path == "/api/game/reset":
-                self._send_json(engine.reset_stats())
+                engine.reset_stats()
+                self._send_json(build_full_state())
                 return
 
             if path == "/api/game/clear-curse":
-                self._send_json(engine.clear_curse())
+                engine.clear_curse()
+                self._send_json(build_full_state())
                 return
 
             if path == "/api/game/finish-round":
@@ -585,12 +591,12 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/game/trigger":
-                state = engine.trigger_next_round(
+                engine.trigger_next_round(
                     force_type=body.get("force_type"),
                     force_player_id=body.get("force_player_id"),
                     force_event_id=body.get("force_event_id"),
                 )
-                self._send_json(state)
+                self._send_json(build_full_state())
                 return
 
             if path == "/api/auth/credentials":
@@ -608,6 +614,7 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
         except KeyError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
         except Exception as exc:
+            traceback.print_exc()
             self._send_json({"error": f"Server error: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
     # ------------------------------------------------------------------
@@ -653,6 +660,7 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
         except KeyError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
         except Exception as exc:
+            traceback.print_exc()
             self._send_json({"error": f"Server error: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
     # ------------------------------------------------------------------
@@ -681,6 +689,7 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
         except KeyError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
         except Exception as exc:
+            traceback.print_exc()
             self._send_json({"error": f"Server error: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
 

@@ -75,12 +75,14 @@ class TunnelManager:
         return self.get_status()
 
     def start(self, local_port: int, provider: str = "auto", auto: bool = False) -> Dict[str, Optional[str]]:
+        old_proc = None
         with self._lock:
             # If already connected or starting (e.g. host started it manually), reuse it
             if auto and (self._manual_url or self._status in ("starting", "connected")):
                 return self.get_status()
 
-            self._stop_proc_locked()
+            old_proc = self._proc
+            self._proc = None
             self._manual_url = None
             self._url = None
             self._error = None
@@ -154,6 +156,8 @@ class TunnelManager:
             t = threading.Thread(target=self._watch_output, args=(proc, url_re), daemon=True)
             t.start()
 
+        if old_proc is not None:
+            threading.Thread(target=self._terminate_proc, args=(old_proc,), daemon=True).start()
         self._emit()
         return self.get_status()
 
@@ -200,18 +204,18 @@ class TunnelManager:
                         self._url = None
             self._emit()
 
-    def _stop_proc_locked(self) -> None:
-        proc = self._proc
-        self._proc = None
-        if proc is not None:
+    @staticmethod
+    def _terminate_proc(proc: Optional[subprocess.Popen]) -> None:
+        if proc is None:
+            return
+        try:
+            proc.terminate()
+            proc.wait(timeout=2)
+        except Exception:
             try:
-                proc.terminate()
-                proc.wait(timeout=2)
+                proc.kill()
             except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
+                pass
 
     def stop(self) -> Dict[str, Optional[str]]:
         with self._lock:
@@ -219,7 +223,10 @@ class TunnelManager:
             self._url = None
             self._error = None
             self._auto_managed = False
-            self._stop_proc_locked()
+            old_proc = self._proc
+            self._proc = None
+        if old_proc is not None:
+            threading.Thread(target=self._terminate_proc, args=(old_proc,), daemon=True).start()
         self._emit()
         return self.get_status()
 
@@ -231,7 +238,10 @@ class TunnelManager:
             self._url = None
             self._error = None
             self._auto_managed = False
-            self._stop_proc_locked()
+            old_proc = self._proc
+            self._proc = None
+        if old_proc is not None:
+            threading.Thread(target=self._terminate_proc, args=(old_proc,), daemon=True).start()
         print("[Tunnel] Vote event finished — closed public 4G/5G tunnel.")
         self._emit()
         return self.get_status()
