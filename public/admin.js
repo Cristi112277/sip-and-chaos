@@ -94,6 +94,7 @@
   const setMaxMin = document.getElementById('set-max-min');
   const setMaxSec = document.getElementById('set-max-sec');
   const setDisplayDuration = document.getElementById('set-display-duration');
+  const setVoteDuration = document.getElementById('set-vote-duration');
   const setEventChance = document.getElementById('set-event-chance');
   const eventChanceVal = document.getElementById('event-chance-val');
   const setAvoidRepeat = document.getElementById('set-avoid-repeat');
@@ -268,7 +269,7 @@
     try {
       btnTunnelStart.disabled = true;
       btnTunnelStart.textContent = '⏳ Connecting...';
-      await api('/api/tunnel/start', { method: 'POST', body: { provider: 'localhost.run' } });
+      await api('/api/tunnel/start', { method: 'POST', body: { provider: 'auto' } });
       toast('Starting public 4G/5G link — QR code will update in a few seconds!');
     } catch (err) {
       toast(err.message, 'error');
@@ -373,6 +374,12 @@
     });
   });
 
+  document.querySelectorAll('[data-vote-sec]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setVoteDuration.value = String(parseInt(btn.dataset.voteSec, 10));
+    });
+  });
+
   settingsForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const mode = document.querySelector('input[name="interval_mode"]:checked')?.value || 'fixed';
@@ -390,6 +397,7 @@
           interval_min_seconds: Math.max(5, minTotal),
           interval_max_seconds: Math.max(5, maxTotal),
           display_duration_seconds: Math.max(0, parseInt(setDisplayDuration.value, 10) || 0),
+          vote_duration_seconds: Math.max(15, parseInt(setVoteDuration.value, 10) || 60),
           event_chance: parseInt(setEventChance.value, 10),
           avoid_back_to_back: setAvoidRepeat.checked,
           show_countdown: setShowCountdown.checked,
@@ -482,6 +490,7 @@
     setMaxSec.value = String(hi % 60);
 
     setDisplayDuration.value = String(s.display_duration_seconds ?? 15);
+    setVoteDuration.value = String(s.vote_duration_seconds ?? 60);
     setEventChance.value = String(s.event_chance ?? 40);
     eventChanceVal.textContent = `${s.event_chance ?? 40}%`;
     setAvoidRepeat.checked = s.avoid_back_to_back !== false;

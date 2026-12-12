@@ -226,7 +226,7 @@ def _on_tunnel_connected(_url: str) -> None:
 
 def _on_vote_started() -> None:
     print("[Tunnel] Voting event started — auto-opening 4G/5G public link...")
-    tunnel.start(SERVER_PORT, provider="localhost.run", auto=True)
+    tunnel.start(SERVER_PORT, provider="auto", auto=True)
 
 
 def _on_vote_ended() -> None:
@@ -549,7 +549,7 @@ class DrinkingGameHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/tunnel/start":
-                provider = str(body.get("provider", "localhost.run"))
+                provider = str(body.get("provider", "auto"))
                 status = tunnel.start(SERVER_PORT, provider=provider)
                 self._send_json({"tunnel": status, "state": build_full_state()})
                 return
@@ -695,8 +695,8 @@ def main() -> None:
     print(f"  Mobile Voting Page : http://{lan_ip}:{args.port}/vote")
     print("  Default Login      : admin / admin")
     if args.public:
-        print("  Public Tunnel      : Starting zero-install HTTPS link...")
-        tunnel.start(args.port, provider="localhost.run")
+        print("  Public Tunnel      : Starting public HTTPS link...")
+        tunnel.start(args.port, provider="auto")
     print("=" * 60)
     print("  Press Ctrl+C to stop.")
 

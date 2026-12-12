@@ -224,6 +224,21 @@
             </div>
             <p class="muted-sm">Timed challenges (like 5s Tag) automatically switch to the waiting screen 5s after the timer hits 0.</p>
           </div>
+
+          <div class="field">
+            <label for="set-vote-duration">Voting Time Window</label>
+            <div class="input-unit">
+              <input id="set-vote-duration" type="number" min="15" max="300" value="60" />
+              <span>sec</span>
+            </div>
+            <div class="preset-row">
+              <button type="button" class="chip-btn" data-vote-sec="45">45s</button>
+              <button type="button" class="chip-btn" data-vote-sec="60">60s</button>
+              <button type="button" class="chip-btn" data-vote-sec="90">90s</button>
+              <button type="button" class="chip-btn" data-vote-sec="120">2 min</button>
+            </div>
+            <p class="muted-sm">Give everyone plenty of time to scan the QR &amp; vote. You can also close early anytime.</p>
+          </div>
         </div>
 
         <div class="panel stack-md">

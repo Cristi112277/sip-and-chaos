@@ -332,6 +332,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "interval_min_seconds": 120,  # 2 minutes
     "interval_max_seconds": 300,  # 5 minutes
     "display_duration_seconds": 15,  # seconds to show round before waiting screen (0 = keep until next)
+    "vote_duration_seconds": 60,  # generous 60s window for everyone to scan QR & vote
     "event_chance": 40,  # 0..100 percent
     "avoid_back_to_back": True,
     "show_countdown": True,
@@ -704,7 +705,7 @@ class GameEngine:
                 new_close = now + dur
                 delta = max(0.0, new_close - old_close)
                 r["vote"]["closes_at"] = new_close
-                r["display_until"] = new_close + 8.0
+                r["display_until"] = new_close + 10.0
                 if self.next_trigger_at is not None and delta > 0:
                     self.next_trigger_at += delta
                 self._vote_timer_extended_round_id = r.get("id")
@@ -795,7 +796,7 @@ class GameEngine:
             self._votes_by_voter = {}
             self._votes_by_fp = {}
             if vote_mode:
-                vote_sec = max(8, int(evt.get("vote_seconds", 20)))
+                vote_sec = max(15, int(self.settings.get("vote_duration_seconds", 60)))
                 options: List[Dict[str, Any]] = []
                 if vote_mode == "players":
                     for ap in self._active_players():
@@ -907,8 +908,8 @@ class GameEngine:
             action_end = self.current_round.get("action_end_at")
             disp_sec = int(self.settings.get("display_duration_seconds", 15))
             if isinstance(vote_data, dict):
-                # Keep visible during voting + 8s verdict reveal (updated on vote close too)
-                self.current_round["display_until"] = vote_data["closes_at"] + 8.0
+                # Keep visible during voting + 10s verdict reveal (updated on vote close too)
+                self.current_round["display_until"] = vote_data["closes_at"] + 10.0
             elif action_end is not None:
                 # Timed action challenge: linger briefly on "TIME'S UP! DRINK!" then switch to waiting
                 linger = min(5.0, max(2.5, interval * 0.4))
@@ -1037,6 +1038,8 @@ class GameEngine:
                 s["interval_max_seconds"] = s["interval_min_seconds"]
             if "display_duration_seconds" in updates:
                 s["display_duration_seconds"] = max(0, min(300, int(updates["display_duration_seconds"])))
+            if "vote_duration_seconds" in updates:
+                s["vote_duration_seconds"] = max(15, min(300, int(updates["vote_duration_seconds"])))
             if "event_chance" in updates:
                 s["event_chance"] = max(0, min(100, int(updates["event_chance"])))
             if "avoid_back_to_back" in updates:
@@ -1283,8 +1286,8 @@ class GameEngine:
             for o in top:
                 self._bump_player_drink(o.get("player_id"))
 
-        # Show the verdict clearly on TV for 8 seconds before going to Waiting Screen
-        self.current_round["display_until"] = now + 8.0
+        # Show the verdict clearly on TV for 10 seconds before going to Waiting Screen
+        self.current_round["display_until"] = now + 10.0
         if self.history and self.history[0].get("id") == self.current_round.get("id"):
             self.history[0] = dict(self.current_round)
 

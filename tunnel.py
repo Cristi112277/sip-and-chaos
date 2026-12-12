@@ -1,4 +1,5 @@
 """One-click public HTTPS tunnel manager (zero-install via built-in OpenSSH -> localhost.run)."""
+import os
 import re
 import shutil
 import subprocess
@@ -9,6 +10,22 @@ from typing import Callable, Dict, Optional
 
 LHR_URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.(?:lhr\.life|localhost\.run)")
 CF_URL_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+
+
+def find_cloudflared() -> Optional[str]:
+    found = shutil.which("cloudflared")
+    if found:
+        return found
+    candidates = [
+        r"C:\Program Files (x86)\cloudflared\cloudflared.exe",
+        r"C:\Program Files\cloudflared\cloudflared.exe",
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Links", "cloudflared.exe"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin", "cloudflared.exe"),
+    ]
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    return None
 
 
 class TunnelManager:
@@ -69,9 +86,10 @@ class TunnelManager:
             self._error = None
             self._auto_managed = bool(auto)
 
+            cf_bin = find_cloudflared()
             chosen = provider
             if chosen == "auto":
-                if shutil.which("cloudflared"):
+                if cf_bin:
                     chosen = "cloudflared"
                 elif shutil.which("ssh"):
                     chosen = "localhost.run"
@@ -82,7 +100,12 @@ class TunnelManager:
                     return self.get_status()
 
             if chosen == "cloudflared":
-                cmd = ["cloudflared", "tunnel", "--url", f"http://127.0.0.1:{local_port}"]
+                if not cf_bin:
+                    self._status = "error"
+                    self._error = "cloudflared is not installed."
+                    self._emit()
+                    return self.get_status()
+                cmd = [cf_bin, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{local_port}"]
                 url_re = CF_URL_RE
             else:
                 chosen = "localhost.run"
